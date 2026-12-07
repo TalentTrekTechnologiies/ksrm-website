@@ -33,8 +33,8 @@ export default function ResultMessage({ result: r }: { result: StudentResult }) 
       <p style={{ margin: "6px 0 0", fontSize: 16, lineHeight: 1.6 }}>
         {passed
           ? top
-            ? `Outstanding work: an SGPA of ${r.sgpa}. You passed every subject this semester.`
-            : "You passed every subject this semester. Well done."
+            ? `Outstanding work: an SGPA of ${r.sgpa}. You passed every subject in this examination.`
+            : "You passed every subject in this examination. Well done."
           : `You have ${n} subject${n === 1 ? "" : "s"} to clear. You can write ${n === 1 ? "it" : "them"} again in the supplementary examination. Talk to your teachers and start preparing early.`}
       </p>
     </div>

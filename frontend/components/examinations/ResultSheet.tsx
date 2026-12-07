@@ -14,7 +14,7 @@ export default function ResultSheet({ result: r }: { result: StudentResult }) {
   const marks = r.exam.showMarks
   const awaited = r.subjects.some((s) => s.awaited)
   const toClear = r.backlogs ? `${r.backlogs} subject${r.backlogs === 1 ? "" : "s"} to clear` : ""
-  const outcome = [toClear, awaited ? "MOOC result awaited" : ""].filter(Boolean).join(", ") || "Passed all subjects"
+  const outcome = [toClear, awaited ? "MOOC result awaited" : ""].filter(Boolean).join(", ") || "Passed all subjects in this examination"
   const numbers: [string, string][] = [
     ...((marks ? [["Internal", "Int"], ["External", "Ext"], ["Total", "Tot"]] : []) as [string, string][]),
     ["Grade", "Grade"],
