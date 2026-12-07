@@ -324,8 +324,10 @@ export class ExamResultsService {
       student: { htNo: s.htNo, name: s.name, branch: s.branch },
       withheld: heldForStudent ?? s.withheld,
       ...(s.withheld
-        ? { subjects: [], sgpa: null, cgpa: null, backlogs: null }
+        ? { subjects: [], sgpa: null, cgpa: null, backlogs: null, malpractice: false }
         : {
+            // Said separately: it must reach the page also when the marks are hidden.
+            malpractice: subjects.some((x) => x.external === 'MP'),
             subjects: subjects.map((x) =>
               exam.showMarks ? x : { ...x, internal: null, external: null, total: null },
             ),

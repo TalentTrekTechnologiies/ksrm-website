@@ -45,6 +45,8 @@ export interface StudentResult {
   sgpa: string | null
   cgpa: string | null
   backlogs: number | null
+  /** A subject booked for malpractice: the college decides what comes next, not this page. */
+  malpractice: boolean
 }
 
 export interface ResultExam extends Omit<PublishedExam, "publishedAt"> {

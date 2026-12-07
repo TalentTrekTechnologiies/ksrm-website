@@ -165,6 +165,13 @@ describe('results file', () => {
     expect(await problemsOf(students, changed(marks, 5, 7, 0))).toEqual([]);
   });
 
+  it('takes malpractice (MP) with a fail grade and refuses it with a pass', async () => {
+    expect(await problemsOf(STUDENTS, changed(GOOD_MARKS, 4, 4, 'mp'))).toEqual([]);
+    const p = await parseResultFile(await file(STUDENTS, changed(GOOD_MARKS, 4, 4, 'MP')), 'HALF_UP');
+    expect(p.students[1].subjects[0]).toMatchObject({ external: 'MP', pass: false });
+    expect((await problemsOf(STUDENTS, changed(GOOD_MARKS, 0, 4, 'MP'))).join()).toContain('External is MP, but grade A is a pass');
+  });
+
   it('takes a MOOC without college marks, per student', async () => {
     const mooc = GOOD_MARKS.map((r, i) =>
       i === 1 ? ['23ZZ1A0501', '23A05402', 'Databases', null, null, 75, 'B', 8, 3, 'Yes'] : r,

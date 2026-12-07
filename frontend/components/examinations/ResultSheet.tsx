@@ -84,7 +84,7 @@ export default function ResultSheet({ result: r }: { result: StudentResult }) {
                     <td style={td}>
                       {s.title}
                       {s.mooc && (
-                        <span style={{ marginLeft: 8, fontSize: 11.5, fontWeight: 700, color: "#2B3490", border: "1px solid #2B3490", borderRadius: 4, padding: "1px 6px" }}>
+                        <span style={{ display: "inline-block", whiteSpace: "nowrap", marginLeft: 8, fontSize: 11.5, fontWeight: 700, color: "#2B3490", border: "1px solid #2B3490", borderRadius: 4, padding: "1px 6px" }}>
                           MOOC
                         </span>
                       )}
@@ -115,6 +115,7 @@ export default function ResultSheet({ result: r }: { result: StudentResult }) {
           </div>
         </>
       )}
+      {r.malpractice && marks && <p style={{ margin: "0 22px 12px", fontSize: 13 }}>MP: booked for malpractice.</p>}
       <footer style={{ padding: "0 22px 18px", fontSize: 13, color: "#5b6079", lineHeight: 1.6 }}>
         {r.exam.note && <p style={{ margin: "0 0 6px", color: "#1f2340" }}>{r.exam.note}</p>}
         This page is for information. The marks memo issued by the college is the official record.

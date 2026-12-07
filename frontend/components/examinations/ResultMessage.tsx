@@ -1,7 +1,12 @@
 import type { StudentResult } from "@/lib/exam-results-api"
 
-/** "passed", "toClear", or null when there is nothing to say yet (withheld, or a MOOC still awaited). */
-export function outcomeOf(r: StudentResult): "passed" | "toClear" | null {
+/**
+ * What to say above the marks. Null when there is nothing to say yet (withheld, or
+ * a MOOC still awaited). A malpractice case may be debarred, so that student is
+ * never told to write the supplementary.
+ */
+export function outcomeOf(r: StudentResult): "passed" | "toClear" | "contact" | null {
+  if (r.malpractice) return "contact"
   if (r.withheld || r.backlogs === null || r.subjects.length === 0) return null
   if (r.backlogs > 0) return "toClear"
   return r.subjects.some((s) => s.awaited) ? null : "passed"
@@ -11,6 +16,13 @@ export function outcomeOf(r: StudentResult): "passed" | "toClear" | null {
 export default function ResultMessage({ result: r }: { result: StudentResult }) {
   const outcome = outcomeOf(r)
   if (!outcome) return null
+  if (outcome === "contact") {
+    return (
+      <p role="status" className="results-noprint" style={{ margin: "0 0 18px", padding: "16px 22px", borderRadius: 12, fontSize: 16, lineHeight: 1.6, color: "#1f2340", background: "#fff7e0", border: "1px solid #D4A500" }}>
+        Contact the examination section about this result.
+      </p>
+    )
+  }
   const passed = outcome === "passed"
   const top = passed && r.sgpa !== null && Number(r.sgpa) >= 9
   const n = r.backlogs ?? 0
