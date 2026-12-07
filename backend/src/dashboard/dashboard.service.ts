@@ -98,6 +98,11 @@ const WIDGET_DEFINITIONS: WidgetDefinition[] = [
     count: (p, d) => p.examNotification.count({ where: byDept(d) }),
   },
   {
+    key: 'exam_results',
+    label: 'Exam Results',
+    count: (p) => p.resultExam.count(),
+  },
+  {
     key: 'research',
     label: 'Research Records',
     departmentScoped: true,

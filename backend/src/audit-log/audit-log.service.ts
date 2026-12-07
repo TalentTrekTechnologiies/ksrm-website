@@ -26,7 +26,9 @@ export interface AuditLogData {
     | 'RESET_PASSWORD'
     | 'ASSIGN_ROLES'
     | 'ENABLE'
-    | 'DISABLE';
+    | 'DISABLE'
+    // Someone opened one student's result in the admin.
+    | 'VIEW';
   module: string;
   targetId?: number;
   details?: object;

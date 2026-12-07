@@ -36,6 +36,9 @@ const MODULE_ACTIONS: Record<string, readonly string[]> = {
   gallery: [...CRUD_ACTIONS, 'restore'],
   placements: [...CRUD_ACTIONS, 'restore'],
   exam_notifications: CRUD_ACTIONS,
+  // Semester results. Not CRUD: a result is uploaded by one person, published by
+  // another, and withdrawn - never edited in place.
+  exam_results: ['view', 'upload', 'publish'],
   research: CRUD_ACTIONS,
   downloads: [...CRUD_ACTIONS, 'restore'],
   committees: [...CRUD_ACTIONS, 'restore'],
@@ -116,6 +119,7 @@ const MODULE_LABELS: Record<string, string> = {
   gallery: 'gallery images',
   placements: 'placement records',
   exam_notifications: 'exam notifications',
+  exam_results: 'exam results',
   research: 'research publication records',
   downloads: 'downloadable documents',
   committees: 'committees and committee membership rosters',
@@ -154,6 +158,7 @@ const ACTION_VERBS: Record<string, string> = {
   delete: 'Delete',
   edit: 'Edit',
   publish: 'Publish',
+  upload: 'Upload',
   restore: 'Restore',
   preview: 'Preview draft/unpublished',
   'seo.edit': 'Edit SEO settings for',
@@ -443,6 +448,15 @@ const ROLES: {
       'pages.kgcet',
       ...MEDIA_UPLOAD,
     ],
+  },
+  // Must match migration 20261207090000_exam_results, which creates it on a
+  // live database without a reseed.
+  {
+    name: 'Exam Results',
+    description:
+      'Uploads, publishes and withdraws semester results. The person who uploads a result cannot publish it, so give this role to at least two people.',
+    isSystemRole: true,
+    permissionKeys: [...permissionsFor('exam_results')],
   },
   // The one role that edits the site's own shell rather than a page of
   // content. Deliberately still NOT admins.* or roles.*: those two remain

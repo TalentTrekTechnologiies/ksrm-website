@@ -10,6 +10,7 @@ import { NewsModule } from './news/news.module';
 import { GalleryModule } from './gallery/gallery.module';
 import { PlacementsModule } from './placements/placements.module';
 import { ExamNotificationsModule } from './exam-notifications/exam-notifications.module';
+import { ExamResultsModule } from './exam-results/exam-results.module';
 import { AuthModule } from './auth/auth.module';
 import { AuditLogModule } from './audit-log/audit-log.module';
 import { DashboardModule } from './dashboard/dashboard.module';
@@ -65,6 +66,7 @@ import { SiteStatsModule } from './site-stats/site-stats.module';
     GalleryModule,
     PlacementsModule,
     ExamNotificationsModule,
+    ExamResultsModule,
     DashboardModule,
     HomepageModule,
     DownloadsModule,

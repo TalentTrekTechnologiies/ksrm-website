@@ -2391,3 +2391,96 @@ enum ExamNotificationType {
   SYLLABUS
   CALENDAR
 }
+
+// -----------------------------------------------------------------------------
+// Exam results (December 2026)
+//
+// The exam cell fills our own Excel template; the server checks every row and
+// works out each SGPA again before anything is saved. One person uploads, a
+// different person publishes. A student sees a result only with the hall ticket
+// number AND the date of birth; the date of birth itself is never stored, only
+// a keyed hash of it (RESULTS_DOB_KEY).
+// -----------------------------------------------------------------------------
+enum ResultExamStatus {
+  DRAFT
+  PUBLISHED
+  WITHDRAWN
+}
+
+enum SgpaRounding {
+  HALF_UP
+  TRUNCATE
+}
+
+model ResultExam {
+  id         Int    @id @default(autoincrement())
+  title      String
+  programme  String
+  semester   String
+  regulation String
+  examMonth  String
+
+  status       ResultExamStatus @default(DRAFT)
+  showMarks    Boolean          @default(true)
+  sgpaRounding SgpaRounding     @default(HALF_UP)
+  /// Shown under every result, e.g. the last date for revaluation.
+  note         String?
+
+  fileName     String
+  /// SHA-256 of the uploaded file: which file exactly was published.
+  fileSha256   String
+  studentCount Int
+  marksCount   Int
+  warnings     Json   @default("[]")
+
+  // Plain ids and names, not relations: the record of who uploaded and who
+  // published a result must survive an admin account being removed.
+  uploadedById    Int
+  uploadedByName  String
+  uploadedAt      DateTime  @default(now())
+  publishedById   Int?
+  publishedByName String?
+  publishedAt     DateTime?
+  withdrawnByName String?
+  withdrawnAt     DateTime?
+  withdrawnReason String?
+
+  version   Int      @default(1)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  students ResultStudent[]
+
+  @@index([status, publishedAt])
+}
+
+model ResultStudent {
+  id       Int     @id @default(autoincrement())
+  examId   Int
+  htNo     String
+  /// HMAC-SHA256 of hall ticket number + date of birth. Never the date itself.
+  dobHash  String
+  name     String
+  branch   String?
+  withheld Boolean @default(false)
+  /// [{ code, title, internal, external, total, grade, points, credits, pass }]
+  subjects Json
+  sgpa     Decimal? @db.Decimal(4, 2)
+  cgpa     Decimal? @db.Decimal(4, 2)
+  backlogs Int      @default(0)
+
+  exam ResultExam @relation(fields: [examId], references: [id], onDelete: Cascade)
+
+  @@unique([examId, htNo])
+}
+
+/// Wrong dates of birth tried for a hall ticket number. After ten in an hour the
+/// number is locked for the rest of that hour, whoever is asking and from
+/// wherever, so a date of birth cannot be found by trying them all.
+model ResultLookupAttempt {
+  htNo  String   @id
+  wrong Int      @default(0)
+  since DateTime @default(now())
+
+  @@index([since])
+}
