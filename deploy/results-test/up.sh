@@ -44,6 +44,7 @@ if [[ "$FROM" != "$TARGET" ]]; then
     cp docker-compose.yml nginx.conf.template up.sh down.sh HOST VERSION "$TARGET/"
 fi
 cd "$TARGET"
+mkdir -p app/storage
 # Unzipping loses the "may run" mark on Prisma's migration tool.
 chmod -R a+rX app web
 chmod a+x app/node_modules/@prisma/engines/schema-engine-*

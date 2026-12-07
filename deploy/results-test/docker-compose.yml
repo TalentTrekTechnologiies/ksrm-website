@@ -39,13 +39,14 @@ services:
       RESULTS_DOB_KEY: ${RESULTS_DOB_KEY:?run up.sh}
       CORS_ORIGIN: https://${TEST_HOST:?run up.sh}
       MEDIA_BASE_URL: https://${TEST_HOST}
-      MEDIA_STORAGE_ROOT: /tmp/media
+      MEDIA_STORAGE_ROOT: /app/storage/media
       EMAIL_PROVIDER: console
       HOME: /tmp
     volumes:
       - ./app:/app:ro
     tmpfs:
-      - /tmp:size=128m,mode=1777
+      - /tmp:size=64m,mode=1777
+      - /app/storage:size=64m,mode=1777   # uploads of other modules; nothing here is kept
     ports:
       - "127.0.0.1:18400:4000"
     mem_limit: 640m
