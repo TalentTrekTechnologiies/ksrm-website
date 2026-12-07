@@ -83,6 +83,14 @@ if [[ ! -f "$SITE" ]]; then
         die "Nginx did not accept the test site, so it was taken out again and Nginx was not reloaded."
     fi
     systemctl reload nginx
+    # A reload returns before the new settings are in use.
+    page=000
+    for _ in $(seq 1 20); do
+        page=$(curl -s -o /dev/null -w '%{http_code}' -H "Host: $HOST" http://127.0.0.1/examinations/results/ || true)
+        [[ "$page" != 200 ]] || break
+        sleep 1
+    done
+    [[ "$page" == 200 ]] || die "The test site's page answers $page instead of 200. Send this to the developer."
 fi
 if [[ -z "${SKIP_HTTPS:-}" ]] && ! grep -q 'listen 443' "$SITE"; then
     log "Adding HTTPS"
