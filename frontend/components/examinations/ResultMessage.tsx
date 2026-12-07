@@ -1,0 +1,42 @@
+import type { StudentResult } from "@/lib/exam-results-api"
+
+/** "passed", "toClear", or null when there is nothing to say yet (withheld, or a MOOC still awaited). */
+export function outcomeOf(r: StudentResult): "passed" | "toClear" | null {
+  if (r.withheld || r.backlogs === null || r.subjects.length === 0) return null
+  if (r.backlogs > 0) return "toClear"
+  return r.subjects.some((s) => s.awaited) ? null : "passed"
+}
+
+/** A word to the student above the marks. Only on the student's own page, never on the printed copy. */
+export default function ResultMessage({ result: r }: { result: StudentResult }) {
+  const outcome = outcomeOf(r)
+  if (!outcome) return null
+  const passed = outcome === "passed"
+  const top = passed && r.sgpa !== null && Number(r.sgpa) >= 9
+  const n = r.backlogs ?? 0
+  return (
+    <div
+      role="status"
+      className="results-noprint"
+      style={{
+        marginBottom: 18,
+        padding: "20px 22px",
+        borderRadius: 12,
+        color: passed ? "#12472c" : "#1f2340",
+        background: passed ? "#e9f7ef" : "#eef0fb",
+        border: `1px solid ${passed ? "#7cc79b" : "#b9bdd3"}`,
+      }}
+    >
+      <p style={{ margin: 0, fontSize: "clamp(1.4rem, 5vw, 2rem)", fontWeight: 800, fontFamily: "'Rajdhani', sans-serif", lineHeight: 1.2, overflowWrap: "anywhere" }}>
+        {passed ? `Congratulations, ${r.student.name}!` : "Better luck next time"}
+      </p>
+      <p style={{ margin: "6px 0 0", fontSize: 16, lineHeight: 1.6 }}>
+        {passed
+          ? top
+            ? `Outstanding work: an SGPA of ${r.sgpa}. You passed every subject this semester.`
+            : "You passed every subject this semester. Well done."
+          : `You have ${n} subject${n === 1 ? "" : "s"} to clear. You can write ${n === 1 ? "it" : "them"} again in the supplementary examination. Talk to your teachers and start preparing early.`}
+      </p>
+    </div>
+  )
+}

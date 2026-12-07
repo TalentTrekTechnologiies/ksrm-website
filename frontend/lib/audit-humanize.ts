@@ -40,6 +40,7 @@ const MODULE_LABELS: Record<string, string> = {
   site_settings: "Site Settings",
   career_applications: "Job Applications",
   exam_notifications: "Exam Notifications",
+  exam_results: "Exam Results",
   admin_notifications: "Notifications",
   downloads: "Documents",
   learning_outcomes: "Outcomes (PEO/PO/PSO)",

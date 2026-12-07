@@ -347,7 +347,7 @@ export default function AcademicCalendarPage() {
               <h1 className="ac-hero-title"><CmsText section="academics.calendar" slot="academic-calendar" /></h1>
               <p className="ac-hero-tagline"><CmsText section="academics.calendar" slot="stay-on-track-with-semester" /></p>
               <div className="ac-year-badge">Current AY: <AcademicYear /></div>
-              <a href="https://www.jemexam.com/ksrmresult/results_notifications.php" target="_blank" rel="noopener noreferrer" className="ac-cta-button">
+              <a href="/examinations/results/" className="ac-cta-button">
                 <ExternalLinkIcon />View Exam Results
               </a>
             </div>

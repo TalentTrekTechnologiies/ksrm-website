@@ -98,6 +98,7 @@ const NAV_ITEMS: NavItem[] = [
     label: "Exam Notifications",
     href: "/admin/exam-notifications",
   },
+  { widgetKey: "exam_results", label: "Exam Results", href: "/admin/exam-results" },
   { widgetKey: "site_settings", label: "Site Settings", href: "/admin/settings" },
   { widgetKey: "admins", label: "Admins", href: "/admin/admins" },
   { widgetKey: "roles", label: "Roles & Permissions", href: "/admin/roles" },

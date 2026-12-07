@@ -32,6 +32,7 @@ export const WIDGET_ICONS: Record<string, LucideIcon> = {
   gallery: ImageIcon,
   placements: Briefcase,
   exam_notifications: CalendarClock,
+  exam_results: CalendarClock,
   research: FlaskConical,
   downloads: FileArchive,
   committees: UsersRound,

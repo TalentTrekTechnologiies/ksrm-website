@@ -16,7 +16,7 @@ const quickLinks = [
   { icon: "📅", label: "Academic Calendars", href: "#calendars" },
   { icon: "🔔", label: "Notifications", href: "#notifications" },
   { icon: "⏰", label: "Time Tables", href: "#timetables" },
-  { icon: "📊", label: "Exam Results", href: "https://www.jemexam.com/ksrmresult/results_notifications.php", external: true },
+  { icon: "📊", label: "Exam Results", href: "/examinations/results/" },
   { icon: "💳", label: "SBI Challan Form", href: mediaFile(204), external: true},
   { icon: "📞", label: "Contact Exam Cell", href: "#contact" },
   { icon: "📘", label: "Syllabus", href: "/academics/syllabus" },
@@ -187,12 +187,12 @@ export default function ExaminationsPage() {
         <div className="responsive-container">
           <h2 style={{ fontSize: "clamp(2rem, 3vw, 2.6rem)", fontWeight: 800, fontFamily: "'Rajdhani', sans-serif", color: "#2B3490", marginBottom: 48, textAlign: "center" }}><CmsText section="examinations" slot="results-fee-payment" /></h2>
           <div className="exam-results-grid">
-            <a href="https://www.jemexam.com/ksrmresult/results_notifications.php" target="_blank" rel="noopener noreferrer" style={{ background: "linear-gradient(135deg, #2B3490, #1a1d4d)", borderRadius: 12, padding: 28, color: "white", textDecoration: "none" }}>
+            <a href="/examinations/results/" style={{ background: "linear-gradient(135deg, #2B3490, #1a1d4d)", borderRadius: 12, padding: 28, color: "white", textDecoration: "none" }}>
               <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 10 }}>
                 <span style={{ fontSize: 24, lineHeight: 1 }}>📊</span>
                 <span style={{ color: "#D4A500", fontSize: 22, fontWeight: 700 }}>Exam Results</span>
               </div>
-              <div style={{ color: "#ccc", fontSize: 15, lineHeight: 1.7, margin: "12px 0 24px" }}>Check B.Tech, M.Tech and MBA results on the K.S.R.M. results portal powered by JEM Exam.</div>
+              <div style={{ color: "#ccc", fontSize: 15, lineHeight: 1.7, margin: "12px 0 24px" }}>View your semester result with your hall ticket number and date of birth.</div>
               <div style={{ background: "#D4A500", color: "#2B3490", padding: "14px 28px", borderRadius: 8, fontWeight: 800, fontSize: 15, display: "inline-block" }}>View Results →</div>
             </a>
             <div style={{ background: "#f9f9f9", border: "2px solid #D4A500", borderRadius: 12, padding: 28 }}>
