@@ -44,6 +44,7 @@ if [[ "$FROM" != "$TARGET" ]]; then
     cp docker-compose.yml nginx.conf.template up.sh down.sh HOST VERSION "$TARGET/"
 fi
 cd "$TARGET"
+rm -f .env.new accounts.new
 mkdir -p app/storage
 # Unzipping loses the "may run" mark on Prisma's migration tool.
 chmod -R a+rX app web
@@ -51,8 +52,15 @@ chmod a+x app/node_modules/@prisma/engines/schema-engine-*
 
 if [[ ! -f .env ]]; then
     log "Making the test site's own passwords and keys"
-    (umask 077; printf 'TEST_HOST=%s\nDB_PASSWORD=%s\nJWT_SECRET=%s\nRESULTS_DOB_KEY=%s\n' \
-        "$HOST" "$(openssl rand -hex 24)" "$(openssl rand -hex 32)" "$(openssl rand -hex 32)" > .env)
+    # The mode is set before anything is written: umask is ignored on folders with default ACLs.
+    install -m 600 /dev/null .env.new
+    {
+        echo "TEST_HOST=$HOST"
+        echo "DB_PASSWORD=$(openssl rand -hex 24)"
+        echo "JWT_SECRET=$(openssl rand -hex 32)"
+        echo "RESULTS_DOB_KEY=$(openssl rand -hex 32)"
+    } > .env.new
+    mv .env.new .env
 fi
 
 # --- Start ---
@@ -62,7 +70,8 @@ log "Bringing the test database up to date"
 docker compose run --rm -T api node node_modules/prisma/build/index.js migrate deploy | tail -3
 if [[ ! -s accounts.txt ]]; then
     log "Making the testers' accounts"
-    (umask 077; docker compose run --rm -T api node test-accounts.mjs > accounts.new)
+    install -m 600 /dev/null accounts.new
+    docker compose run --rm -T api node test-accounts.mjs > accounts.new
     mv accounts.new accounts.txt
 fi
 log "Starting the test backend"
