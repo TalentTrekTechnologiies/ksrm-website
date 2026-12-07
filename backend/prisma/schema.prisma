@@ -2397,9 +2397,7 @@ enum ExamNotificationType {
 //
 // The exam cell fills our own Excel template; the server checks every row and
 // works out each SGPA again before anything is saved. One person uploads, a
-// different person publishes. A student sees a result only with the hall ticket
-// number AND the date of birth; the date of birth itself is never stored, only
-// a keyed hash of it (RESULTS_DOB_KEY).
+// different person publishes. A hall ticket number alone shows a published result.
 // -----------------------------------------------------------------------------
 enum ResultExamStatus {
   DRAFT
@@ -2458,8 +2456,6 @@ model ResultStudent {
   id       Int     @id @default(autoincrement())
   examId   Int
   htNo     String
-  /// HMAC-SHA256 of hall ticket number + date of birth. Never the date itself.
-  dobHash  String
   name     String
   branch   String?
   withheld Boolean @default(false)
@@ -2472,15 +2468,4 @@ model ResultStudent {
   exam ResultExam @relation(fields: [examId], references: [id], onDelete: Cascade)
 
   @@unique([examId, htNo])
-}
-
-/// Wrong dates of birth tried for a hall ticket number. After ten in an hour the
-/// number is locked for the rest of that hour, whoever is asking and from
-/// wherever, so a date of birth cannot be found by trying them all.
-model ResultLookupAttempt {
-  htNo  String   @id
-  wrong Int      @default(0)
-  since DateTime @default(now())
-
-  @@index([since])
 }

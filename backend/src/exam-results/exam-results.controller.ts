@@ -35,15 +35,14 @@ import type { UploadedResultFile } from './exam-results.service';
 import { MAX_FILE_BYTES } from './result-excel';
 
 // Kept in memory, never written to the server's disk: the file has every
-// student's marks and date of birth.
+// student's marks.
 const excel = FileInterceptor('file', {
   storage: memoryStorage(),
   limits: { fileSize: MAX_FILE_BYTES, files: 1 },
 });
 
 // The whole campus reaches the site from one public address, so these limits are
-// per address for thousands of students, not for one. Guessing a date of birth
-// is stopped by the limit per hall ticket number in the service.
+// per address for thousands of students, not for one.
 const RESULTS_DAY = { default: { ttl: 60_000, limit: 3000 } };
 
 @ApiTags('exam-results')
@@ -57,7 +56,7 @@ export class ExamResultsController {
     return this.service.listPublished();
   }
 
-  // POST, so the date of birth is in no address, history or server log.
+  // POST, so the hall ticket number is in no address, history or server log.
   @Post(':id/lookup')
   @HttpCode(200)
   @Throttle(RESULTS_DAY)

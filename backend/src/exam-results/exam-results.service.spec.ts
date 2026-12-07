@@ -1,8 +1,6 @@
-import { hashDob } from './result-rules';
 import { ExamResultsService } from './exam-results.service';
 
 /** What each kind of student is sent. All made up. */
-const KEY = 'k'.repeat(32);
 const HT = '23ZZ1A0501';
 const subject = (over: object) => ({
   code: '23A05401', title: 'Operating Systems', internal: 20, external: 45, total: 65,
@@ -11,18 +9,16 @@ const subject = (over: object) => ({
 
 function lookup(subjects: object[], student: object = {}, exam: object = {}) {
   const prisma = {
-    $queryRaw: jest.fn().mockResolvedValue([{ wrong: 1 }]),
     resultExam: { findFirst: jest.fn().mockResolvedValue({ id: 1, title: 'TEST', showMarks: true, ...exam }) },
     resultStudent: {
       findUnique: jest.fn().mockResolvedValue({
         htNo: HT, name: 'Sample', branch: 'CSE', withheld: false, subjects, sgpa: 7, cgpa: null, backlogs: 0,
-        dobHash: hashDob(KEY, HT, '2005-07-19'), ...student,
+        ...student,
       }),
     },
-    resultLookupAttempt: { deleteMany: jest.fn() },
   };
-  const service = new ExamResultsService(prisma as never, {} as never, { get: () => KEY } as never);
-  return service.lookup(1, { htNo: HT, dob: '2005-07-19' });
+  const service = new ExamResultsService(prisma as never, {} as never);
+  return service.lookup(1, { htNo: HT });
 }
 
 describe('what a student is sent', () => {

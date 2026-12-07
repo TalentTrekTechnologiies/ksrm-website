@@ -3,10 +3,7 @@ import { parseResultFile, resultTemplate } from './result-excel';
 import {
   computeSgpa,
   gradeForMarks,
-  hashDob,
-  parseDob,
   Rounding,
-  sameHash,
 } from './result-rules';
 
 /** All made up. Hall ticket numbers use the college code ZZ, which no college has. */
@@ -15,8 +12,8 @@ jest.setTimeout(60_000);
 type Row = (string | number | Date | null | { formula: string; result: number })[];
 
 const GOOD_STUDENTS: Row[] = [
-  ['23ZZ1A0501', 'Sample One', 'CSE', '19-07-2005', 8.4, 8.12, 'No'],
-  ['23ZZ1A0502', 'Sample Two', 'CSE', new Date(Date.UTC(2005, 0, 2)), 3.2, null, null],
+  ['23ZZ1A0501', 'Sample One', 'CSE', 8.4, 8.12, 'No'],
+  ['23ZZ1A0502', 'Sample Two', 'CSE', 3.2, null, null],
 ];
 const GOOD_MARKS: Row[] = [
   ['23ZZ1A0501', '23A05401', 'Operating Systems', 26, 58, 84, 'A', 9, 3, 'No'],
@@ -44,8 +41,8 @@ async function file(students: Row[], marks: Row[], change?: (wb: ExcelJS.Workboo
 }
 
 const withSgpa = (a: number | null, b: number | null): Row[] => [
-  [...GOOD_STUDENTS[0].slice(0, 4), a, ...GOOD_STUDENTS[0].slice(5)],
-  [...GOOD_STUDENTS[1].slice(0, 4), b, ...GOOD_STUDENTS[1].slice(5)],
+  [...GOOD_STUDENTS[0].slice(0, 3), a, ...GOOD_STUDENTS[0].slice(4)],
+  [...GOOD_STUDENTS[1].slice(0, 3), b, ...GOOD_STUDENTS[1].slice(4)],
 ];
 // (3x9 + 3x8 + 1.5x9) / 7.5 = 8.60;  (0 + 3x7 + 1.5x7) / 7.5 = 4.20
 const STUDENTS = withSgpa(8.6, 4.2);
@@ -83,22 +80,6 @@ describe('result rules', () => {
     expect(gradeForMarks(79.1, g)?.grade).toBe('A');
     expect(gradeForMarks(39, g)).toBeNull();
   });
-
-  it('reads a date of birth day first and refuses dates that do not exist', () => {
-    expect(parseDob('02-01-2005')).toBe('2005-01-02');
-    expect(parseDob('2/1/2005')).toBe('2005-01-02');
-    expect(parseDob('31-02-2005')).toBeNull();
-    expect(parseDob('2005-01-02')).toBeNull();
-  });
-
-  it('keeps only a keyed hash of the date of birth', () => {
-    const h = hashDob('k'.repeat(32), '23ZZ1A0501', '2005-07-19');
-    expect(h).not.toContain('2005');
-    expect(sameHash(h, hashDob('k'.repeat(32), '23ZZ1A0501', '2005-07-19'))).toBe(true);
-    expect(sameHash(h, hashDob('k'.repeat(32), '23ZZ1A0502', '2005-07-19'))).toBe(false);
-    expect(sameHash(h, hashDob('x'.repeat(32), '23ZZ1A0501', '2005-07-19'))).toBe(false);
-    expect(sameHash('', '')).toBe(false);
-  });
 });
 
 describe('results file', () => {
@@ -108,9 +89,9 @@ describe('results file', () => {
     expect(p.students).toHaveLength(2);
     expect(p.marksCount).toBe(7);
     const [one, two] = p.students;
-    expect(one).toMatchObject({ htNo: '23ZZ1A0501', dob: '2005-07-19', sgpa: 8.6, cgpa: 8.12, backlogs: 0 });
+    expect(one).toMatchObject({ htNo: '23ZZ1A0501', sgpa: 8.6, cgpa: 8.12, backlogs: 0 });
     expect(one.subjects[0]).toMatchObject({ internal: 26, external: 58, total: 84, grade: 'A', points: 9, credits: 3, pass: true, mooc: false });
-    expect(two).toMatchObject({ dob: '2005-01-02', backlogs: 1, cgpa: null });
+    expect(two).toMatchObject({ htNo: '23ZZ1A0502', backlogs: 1, cgpa: null });
     expect(two.subjects[0]).toMatchObject({ external: 'AB', grade: 'Ab', pass: false });
   });
 
@@ -127,7 +108,7 @@ describe('results file', () => {
       ['23ZZ1A0501', 'A2', 'Two', null, null, 84, 'A', 9, 1, null],
       ['23ZZ1A0501', 'A3', 'Three', null, null, 75, 'B', 8, 1, null],
     ];
-    const one = [[...STUDENTS[0].slice(0, 4), 8.66, null, null]] as Row[];
+    const one = [[...STUDENTS[0].slice(0, 3), 8.66, null, null]] as Row[];
     expect((await problemsOf(one, marks)).join('\n')).toContain('disappears with the other rounding');
     expect(await problemsOf(one, marks, 'TRUNCATE')).toEqual([]);
   });
@@ -150,11 +131,9 @@ describe('results file', () => {
   });
 
   it.each([
-    ['a date that does not exist', 3, '31-02-2005', 'Date of birth must be a date'],
-    ['a birth year that cannot be right', 3, '19-07-2025', 'cannot be right'],
     ['a wrong hall ticket number', 0, '23ZZ1A05', 'is not a hall ticket number'],
     ['the same student twice', 0, '23ZZ1A0502', '23ZZ1A0502 is also in row 2'],
-    ['an SGPA above 10', 4, 10.5, 'SGPA 10.5 is not between 0 and 10'],
+    ['an SGPA above 10', 3, 10.5, 'SGPA 10.5 is not between 0 and 10'],
   ] as [string, number, Row[number], string][])('refuses %s', async (_n, c, v, message) => {
     expect((await problemsOf(changed(STUDENTS, 0, c, v), GOOD_MARKS)).join('\n')).toContain(message);
   });

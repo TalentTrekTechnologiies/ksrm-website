@@ -4,8 +4,6 @@ import {
   gradeForMarks,
   GradeRow,
   HT_NO,
-  isoDate,
-  parseDob,
   Rounding,
   sameTwoDecimals,
   StudentResult,
@@ -30,7 +28,6 @@ export const STUDENT_COLUMNS = [
   'HT No',
   'Name',
   'Branch',
-  'Date of birth',
   'SGPA',
   'CGPA',
   'Withheld',
@@ -167,13 +164,6 @@ function yesNo(c: Cell): boolean | null {
   return null;
 }
 
-function dob(c: Cell): string | null {
-  if (c instanceof Date) {
-    return isoDate(c.getUTCFullYear(), c.getUTCMonth() + 1, c.getUTCDate());
-  }
-  return typeof c === 'string' ? parseDob(c) : null;
-}
-
 function sheetWith(
   wb: ExcelJS.Workbook,
   name: string,
@@ -275,21 +265,12 @@ export async function parseResultFile(
     });
     const htNo = (text(cells[0]) ?? '').toUpperCase();
     const name = text(cells[1]);
-    const born = dob(cells[3]);
     if (!HT_NO.test(htNo)) fail(`"${htNo}" is not a hall ticket number.`);
     if (!name || name.length > 150) fail('Name is needed (up to 150 characters).');
-    if (!born) {
-      fail('Date of birth must be a date, like 19-07-2005 (day first).');
-    } else {
-      const year = Number(born.slice(0, 4));
-      if (year < 1950 || year > new Date().getUTCFullYear() - 14) {
-        fail(`Date of birth year ${year} cannot be right.`);
-      }
-    }
-    const sgpa = cells[4] === FORMULA ? undefined : num(cells[4], 'SGPA', 0, 10, fail);
-    const cgpa = cells[5] === FORMULA ? undefined : num(cells[5], 'CGPA', 0, 10, fail);
-    const withheld = cells[6] === null ? false : yesNo(cells[6]);
-    if (withheld === null && cells[6] !== FORMULA) fail('Withheld must be Yes, No or blank.');
+    const sgpa = cells[3] === FORMULA ? undefined : num(cells[3], 'SGPA', 0, 10, fail);
+    const cgpa = cells[4] === FORMULA ? undefined : num(cells[4], 'CGPA', 0, 10, fail);
+    const withheld = cells[5] === null ? false : yesNo(cells[5]);
+    if (withheld === null && cells[5] !== FORMULA) fail('Withheld must be Yes, No or blank.');
     if (students.has(htNo)) {
       fail(`${htNo} is also in row ${students.get(htNo)!.row}.`);
       continue;
@@ -300,7 +281,6 @@ export async function parseResultFile(
       htNo,
       name: name ?? '',
       branch: text(cells[2]),
-      dob: born ?? '',
       sgpa: sgpa ?? null,
       cgpa: cgpa ?? null,
       withheld: withheld ?? false,
@@ -515,7 +495,6 @@ export async function resultTemplate(): Promise<Buffer> {
     '',
     'Fill three sheets: Students (one row per student), Marks (one row per student per subject) and Grades (the regulation\'s grade table; R23 is filled in).',
     'Do not change row 1 of any sheet. Paste values only: cells with formulas are refused.',
-    'Students > Date of birth: day first, like 19-07-2005. The student types it to see the result. It is not shown on the page.',
     'Students > SGPA: as calculated by the exam cell. The website works it out again from the marks; one difference and nothing is saved. Leave it blank if the college gives no SGPA (for example with backlogs).',
     'Students > CGPA: optional, shown as given.',
     'Students > Withheld: Yes to show "withheld" instead of the marks.',
@@ -523,15 +502,14 @@ export async function resultTemplate(): Promise<Buffer> {
     'Marks > Total: must be Internal + External. Grade points must match the Grades sheet. Credits: 0 for a non-credit subject.',
     'Marks > MOOC: Yes for a SWAYAM/NPTEL subject. Leave Internal and External blank; Total is the certificate marks out of 100. Certificate not received yet: type Awaited as the grade, and leave Total and the student\'s SGPA blank.',
     'Grades > From marks: the lowest marks (of 100) for each pass grade. Each grade is checked against its marks.',
-    'Example, Students:  23XX1A0501 | Sample Student | CSE | 19-07-2005 | 8.40 | 8.12 | No',
+    'Example, Students:  23XX1A0501 | Sample Student | CSE | 8.40 | 8.12 | No',
     'Example, Marks:  23XX1A0501 | 23A05401 | Operating Systems | 26 | 58 | 84 | A | 9 | 3 | No',
   ].forEach((line, i) => {
     const row = help.addRow([line]);
     if (i === 0) row.font = { bold: true, size: 14 };
   });
-  const students = sheet('Students', STUDENT_COLUMNS, [14, 34, 12, 16, 9, 9, 11]);
+  const students = sheet('Students', STUDENT_COLUMNS, [14, 34, 12, 9, 9, 11]);
   students.getColumn(1).numFmt = '@';
-  students.getColumn(4).numFmt = 'dd-mm-yyyy';
   const marks = sheet('Marks', MARK_COLUMNS, [14, 15, 44, 10, 10, 10, 15, 13, 10, 9]);
   marks.getColumn(1).numFmt = '@';
   marks.getColumn(2).numFmt = '@';
@@ -543,7 +521,7 @@ export async function resultTemplate(): Promise<Buffer> {
     type: 'list', allowBlank: true, formulae: ['"Yes,No"'], showErrorMessage: true,
     errorTitle: 'Yes or No', error: 'Choose Yes or No.',
   };
-  addList(students, 'G2:G10001', yesNoList);
+  addList(students, 'F2:F10001', yesNoList);
   addList(marks, 'J2:J150001', yesNoList);
   return Buffer.from(await wb.xlsx.writeBuffer());
 }

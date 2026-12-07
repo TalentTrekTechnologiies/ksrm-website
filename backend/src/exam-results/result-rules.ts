@@ -1,5 +1,3 @@
-import { createHmac, timingSafeEqual } from 'crypto';
-
 /**
  * The checks every result goes through before it is saved. Pure functions: no
  * database, no file, no clock - so each rule has its own test.
@@ -39,7 +37,6 @@ export interface StudentResult {
   htNo: string;
   name: string;
   branch: string | null;
-  dob: string; // YYYY-MM-DD
   sgpa: number | null;
   cgpa: number | null;
   withheld: boolean;
@@ -110,38 +107,4 @@ export function totalProblem(
   return cents(sum) === cents(s.total)
     ? null
     : `Internal ${s.internal ?? '-'} + External ${s.external ?? '-'} is ${sum}, but Total says ${s.total}.`;
-}
-
-/**
- * A keyed hash, so a copy of the database does not give anyone's date of birth.
- * The hall ticket number is part of it: two students born on the same day do not
- * share a hash.
- */
-export function hashDob(key: string, htNo: string, dob: string): string {
-  return createHmac('sha256', key).update(`${htNo}|${dob}`).digest('hex');
-}
-
-export function sameHash(a: string, b: string): boolean {
-  const x = Buffer.from(a, 'hex');
-  const y = Buffer.from(b, 'hex');
-  return x.length === y.length && x.length > 0 && timingSafeEqual(x, y);
-}
-
-/** A real calendar date, YYYY-MM-DD, or null. 31-02-2005 is not a date. */
-export function isoDate(y: number, m: number, d: number): string | null {
-  const t = new Date(Date.UTC(y, m - 1, d));
-  if (
-    t.getUTCFullYear() !== y ||
-    t.getUTCMonth() !== m - 1 ||
-    t.getUTCDate() !== d
-  ) {
-    return null;
-  }
-  return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
-}
-
-/** 19-07-2005, 19/07/2005 or 19.07.2005: day first, always, as the college writes it. */
-export function parseDob(text: string): string | null {
-  const m = /^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})$/.exec(text.trim());
-  return m ? isoDate(Number(m[3]), Number(m[2]), Number(m[1])) : null;
 }

@@ -43,7 +43,7 @@ async function workbook(template, n, wrongSgpa = false) {
     }
     const sgpa = Math.floor((cp * 100) / c + 0.5 + 1e-9) / 100;
     truth[ht(i)] = { sgpa: sgpa.toFixed(2), subs };
-    st.getRow(i + 1).values = [ht(i), `Student ${String.fromCharCode(65 + (i % 26))}`, 'CSE', '19-07-2005', wrongSgpa && i === 5 ? 1.11 : sgpa, null, i === 3 ? 'Yes' : 'No'];
+    st.getRow(i + 1).values = [ht(i), `Student ${String.fromCharCode(65 + (i % 26))}`, 'CSE', wrongSgpa && i === 5 ? 1.11 : sgpa, null, i === 3 ? 'Yes' : 'No'];
   }
   return { file: Buffer.from(await wb.xlsx.writeBuffer()), truth };
 }
@@ -54,7 +54,7 @@ const form = (file, extra = {}) => {
   return f;
 };
 
-await db.resultExam.deleteMany(); await db.resultLookupAttempt.deleteMany();
+await db.resultExam.deleteMany();
 const up = await admin('uploader@example.test', true), pub = await admin('publisher@example.test', true), other = await admin('other@example.test', false);
 ok('logins', up && pub && other);
 ok('no login: template refused', (await call('GET', '/exam-results/admin/template')).status === 401);
@@ -73,7 +73,7 @@ r = await call('POST', '/exam-results/admin', { token: up, form: form(good.file)
 ok(`1000 students, 9000 marks saved (${Date.now() - t} ms)`, r.body.saved === true && r.body.exam.studentCount === N && r.body.exam.marksCount === N * 9, r.body);
 const exam = r.body.exam;
 ok('draft is not public', (await call('GET', '/exam-results')).body.length === 0);
-ok('draft lookup refused', (await call('POST', `/exam-results/${exam.id}/lookup`, { json: { htNo: ht(1), dob: '2005-07-19' } })).status === 404);
+ok('draft lookup refused', (await call('POST', `/exam-results/${exam.id}/lookup`, { json: { htNo: ht(1) } })).status === 404);
 const sample = (await call('GET', `/exam-results/admin/${exam.id}/sample`, { token: pub })).body;
 ok('sample to compare', sample.length >= 3, sample);
 ok('uploader cannot publish', (await call('POST', `/exam-results/admin/${exam.id}/publish`, { token: up, json: { version: exam.version, checkedHtNos: sample } })).status === 403);
@@ -84,7 +84,7 @@ ok('double click publishes once', two.map((x) => x.status).sort().join() === '20
 const list = (await call('GET', '/exam-results')).body;
 ok('public list has no names of staff', list.length === 1 && !JSON.stringify(list).match(/uploader|publisher|sha/i), list);
 
-const look = (h, dob = '2005-07-19', id = exam.id) => call('POST', `/exam-results/${id}/lookup`, { json: { htNo: h, dob } });
+const look = (h) => call('POST', `/exam-results/${exam.id}/lookup`, { json: { htNo: h } });
 let wrong = 0; t = Date.now();
 for (let i = 0; i < N; i += 50) {
   const rs = await Promise.all(Array.from({ length: 50 }, (_, k) => look(ht(i + k + 1))));
@@ -94,15 +94,8 @@ for (let i = 0; i < N; i += 50) {
 }
 ok(`all 1000 students see exactly their own marks (${Date.now() - t} ms)`, wrong === 0, wrong);
 const one = await look(ht(1).toLowerCase());
-ok('small letters accepted; answer not cached; no DOB in it', one.status === 200 && one.headers.get('cache-control') === 'no-store' && !JSON.stringify(one.body).match(/dob|2005/i));
-const a = await look(ht(7), '2005-07-20'), b = await look('23ZZ1A9999', '2005-07-19');
-ok('wrong date and unknown number get the same answer', a.status === 404 && b.status === 404 && a.body.message === b.body.message);
-const burst = await Promise.all(Array.from({ length: 40 }, (_, i) => look(ht(8), `2004-01-${String((i % 28) + 1).padStart(2, '0')}`)));
-ok('40 guesses at once: only 10 are answered', burst.filter((x) => x.status === 404).length === 10 && burst.filter((x) => x.status === 429).length === 30, burst.map((x) => x.status));
-ok('locked even with the right date', (await look(ht(8))).status === 429);
-ok('others are not affected', (await look(ht(9))).status === 200);
-await db.resultLookupAttempt.update({ where: { htNo: ht(8) }, data: { since: new Date(Date.now() - 61 * 60_000) } });
-ok('open again after an hour', (await look(ht(8))).status === 200);
+ok('small letters accepted; answer not cached', one.status === 200 && one.headers.get('cache-control') === 'no-store');
+ok('unknown number: no result', (await look('23ZZ1A9999')).status === 404);
 ok('SQL in the number refused', (await look("23ZZ' OR 1=1")).status === 400);
 
 const pv = (await db.resultExam.findUnique({ where: { id: exam.id } })).version;
@@ -121,7 +114,6 @@ let refused = false;
 try { await db.$executeRawUnsafe('UPDATE "ResultExam" SET "publishedById" = "uploadedById"'); } catch { refused = true; }
 ok('the database refuses one person doing both', refused);
 const logs = await db.auditLog.findMany({ where: { module: 'exam_results' } });
-ok('audit: every step, no marks or dates of birth', ['CREATE', 'PUBLISH', 'UNPUBLISH', 'REPLACE'].every((x) => logs.some((l) => l.action === x)) && !logs.some((l) => /subjects|2005-07|dob/i.test(l.details ?? '')));
-ok('no date of birth in the table', !(await db.resultStudent.findMany({ take: 50 })).some((s) => JSON.stringify(s).includes('2005')));
+ok('audit: every step, no marks', ['CREATE', 'PUBLISH', 'UNPUBLISH', 'REPLACE'].every((x) => logs.some((l) => l.action === x)) && !logs.some((l) => /subjects|sgpa/i.test(l.details ?? '')));
 console.log(failed ? `\n${failed} FAILED` : '\nALL PASSED');
 await db.$disconnect(); process.exit(failed ? 1 : 0);

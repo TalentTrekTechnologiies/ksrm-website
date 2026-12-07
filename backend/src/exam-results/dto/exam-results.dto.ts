@@ -69,7 +69,4 @@ export class LookupResultDto {
   @Transform(({ value }) => (typeof value === 'string' ? value.trim().toUpperCase() : value))
   @Matches(/^[0-9]{2}[A-Z0-9]{8}$/, { message: 'Enter the hall ticket number, 10 characters like 23XX1A0501.' })
   htNo: string;
-
-  @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'Enter the date of birth.' })
-  dob: string;
 }
