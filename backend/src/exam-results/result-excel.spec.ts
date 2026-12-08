@@ -11,9 +11,9 @@ jest.setTimeout(60_000);
 
 type Row = (string | number | Date | null | { formula: string; result: number })[];
 
-const GOOD_STUDENTS: Row[] = [
-  ['23ZZ1A0501', 'Sample One', 'CSE', 8.4, 8.12, 'No'],
-  ['23ZZ1A0502', 'Sample Two', 'CSE', 3.2, null, null],
+const STUDENTS: Row[] = [
+  ['23ZZ1A0501', 'Sample One', 'CSE', 'No'],
+  ['23ZZ1A0502', 'Sample Two', 'CSE', null],
 ];
 const GOOD_MARKS: Row[] = [
   ['23ZZ1A0501', '23A05401', 'Operating Systems', 26, 58, 84, 'A', 9, 3, 'No'],
@@ -40,12 +40,7 @@ async function file(students: Row[], marks: Row[], change?: (wb: ExcelJS.Workboo
   return Buffer.from(await wb.xlsx.writeBuffer());
 }
 
-const withSgpa = (a: number | null, b: number | null): Row[] => [
-  [...GOOD_STUDENTS[0].slice(0, 3), a, ...GOOD_STUDENTS[0].slice(4)],
-  [...GOOD_STUDENTS[1].slice(0, 3), b, ...GOOD_STUDENTS[1].slice(4)],
-];
 // (3x9 + 3x8 + 1.5x9) / 7.5 = 8.60;  (0 + 3x7 + 1.5x7) / 7.5 = 4.20
-const STUDENTS = withSgpa(8.6, 4.2);
 
 async function problemsOf(students: Row[], marks: Row[], rounding: Rounding = 'HALF_UP', change?: (wb: ExcelJS.Workbook) => void) {
   const p = await parseResultFile(await file(students, marks, change), rounding);
@@ -89,28 +84,45 @@ describe('results file', () => {
     expect(p.students).toHaveLength(2);
     expect(p.marksCount).toBe(7);
     const [one, two] = p.students;
-    expect(one).toMatchObject({ htNo: '23ZZ1A0501', sgpa: 8.6, cgpa: 8.12, backlogs: 0 });
+    expect(one).toMatchObject({ htNo: '23ZZ1A0501', sgpa: 8.6, backlogs: 0 });
     expect(one.subjects[0]).toMatchObject({ internal: 26, external: 58, total: 84, grade: 'A', points: 9, credits: 3, pass: true, mooc: false });
-    expect(two).toMatchObject({ htNo: '23ZZ1A0502', backlogs: 1, cgpa: null });
+    expect(two).toMatchObject({ htNo: '23ZZ1A0502', sgpa: 4.2, backlogs: 1 });
     expect(two.subjects[0]).toMatchObject({ external: 'AB', grade: 'Ab', pass: false });
+    expect(p.warnings).toEqual([expect.stringContaining('total credits with the syllabus: CSE 7.5.')]);
   });
 
-  it('refuses a wrong SGPA and says what the marks give', async () => {
-    expect(await problemsOf(withSgpa(8.4, 4.2), GOOD_MARKS)).toEqual([
-      'Students 2: 23ZZ1A0501: SGPA says 8.40, but the marks give 8.60.',
-    ]);
-  });
-
-  it('says so when every difference is only the rounding', async () => {
+  it('works SGPA out with the rounding of the regulation', async () => {
     // Equal credits: 26 / 3 = 8.666...
     const marks: Row[] = [
       ['23ZZ1A0501', 'A1', 'One', null, null, 84, 'A', 9, 1, null],
       ['23ZZ1A0501', 'A2', 'Two', null, null, 84, 'A', 9, 1, null],
       ['23ZZ1A0501', 'A3', 'Three', null, null, 75, 'B', 8, 1, null],
     ];
-    const one = [[...STUDENTS[0].slice(0, 3), 8.66, null, null]] as Row[];
-    expect((await problemsOf(one, marks)).join('\n')).toContain('disappears with the other rounding');
-    expect(await problemsOf(one, marks, 'TRUNCATE')).toEqual([]);
+    const sgpa = async (r: Rounding) => (await parseResultFile(await file([STUDENTS[0]], marks), r)).students[0].sgpa;
+    expect(await sgpa('HALF_UP')).toBe(8.67);
+    expect(await sgpa('TRUNCATE')).toBe(8.66);
+  });
+
+  it('refuses the older template with SGPA or a date of birth, and says why', async () => {
+    for (const old of ['SGPA', 'Date of birth']) {
+      const p = await problemsOf(STUDENTS, GOOD_MARKS, 'HALF_UP', (wb) => (wb.getWorksheet('Students')!.getCell('D1').value = old));
+      expect(p).toEqual([expect.stringContaining('This is an older template')]);
+    }
+  });
+
+  it('grades an internship out of 50 and a project out of 200 by percentage', async () => {
+    const extra = (total: number, grade: string, points: number, max: number | null): Row[] => [
+      ...GOOD_MARKS, ['23ZZ1A0501', '2305751', 'Industry Internship', null, total, total, grade, points, 2, null, max],
+    ];
+    const p = await parseResultFile(await file(STUDENTS, extra(45, 'S', 10, 50)), 'HALF_UP');
+    expect(p.problems).toEqual([]);
+    expect(p.students[0].sgpa).toBe(8.89); // (64.5 + 20) / 9.5
+    expect(await problemsOf(STUDENTS, extra(150, 'B', 8, 200))).toEqual([]);
+    expect((await problemsOf(STUDENTS, extra(45, 'E', 5, 50))).join()).toContain('Total 45 of 50 gives grade S, but this row says E');
+    expect((await problemsOf(STUDENTS, extra(51, 'S', 10, 50))).join()).toContain('Total 51 is more than the maximum of 50');
+    expect((await problemsOf(STUDENTS, extra(150, 'B', 8, null))).join()).toContain('Fill Max marks');
+    const twoMaxima: Row[] = [...extra(45, 'S', 10, 50), ['23ZZ1A0502', '2305751', 'Industry Internship', null, 45, 45, 'E', 5, 2, null, null]];
+    expect((await problemsOf(STUDENTS, twoMaxima)).join()).toContain('2305751 is out of 50 in row 9, but 100 here');
   });
 
   it.each([
@@ -133,15 +145,16 @@ describe('results file', () => {
   it.each([
     ['a wrong hall ticket number', 0, '23ZZ1A05', 'is not a hall ticket number'],
     ['the same student twice', 0, '23ZZ1A0502', '23ZZ1A0502 is also in row 2'],
-    ['an SGPA above 10', 3, 10.5, 'SGPA 10.5 is not between 0 and 10'],
+    ['an unknown word for withheld', 3, 'Maybe', 'Withheld must be Yes, No or blank'],
   ] as [string, number, Row[number], string][])('refuses %s', async (_n, c, v, message) => {
     expect((await problemsOf(changed(STUDENTS, 0, c, v), GOOD_MARKS)).join('\n')).toContain(message);
   });
 
   it('allows a fail with 40 or more: the end exam has its own minimum', async () => {
     const marks = changed(changed(changed(changed(GOOD_MARKS, 5, 3, 30), 5, 4, 20), 5, 5, 50), 5, 6, 'F');
-    const students = withSgpa(8.6, 1.4); // only the lab counts: 10.5 / 7.5
-    expect(await problemsOf(students, changed(marks, 5, 7, 0))).toEqual([]);
+    const p = await parseResultFile(await file(STUDENTS, changed(marks, 5, 7, 0)), 'HALF_UP');
+    expect(p.problems).toEqual([]);
+    expect(p.students[1].sgpa).toBe(1.4); // only the lab counts: 10.5 / 7.5
   });
 
   it('takes malpractice (MP) with a fail grade and refuses it with a pass', async () => {
@@ -167,13 +180,13 @@ describe('results file', () => {
     const awaited = GOOD_MARKS.map((r, i) =>
       i === 1 ? ['23ZZ1A0501', '23A05402', 'Databases', null, null, null, 'Awaited', null, 3, 'Yes'] : r,
     ) as Row[];
-    expect((await problemsOf(STUDENTS, awaited)).join()).toContain('has a MOOC awaited, so SGPA must be blank');
-    const p = await parseResultFile(await file(withSgpa(null, 4.2), awaited), 'HALF_UP');
+    const p = await parseResultFile(await file(STUDENTS, awaited), 'HALF_UP');
     expect(p.problems).toEqual([]);
+    expect(p.students.map((s) => s.sgpa)).toEqual([null, 4.2]);
     expect(p.students[0].backlogs).toBe(0);
     expect(p.warnings.join()).toContain('MOOC result awaited');
     const notMooc = changed(awaited, 1, 9, 'No');
-    expect((await problemsOf(withSgpa(null, 4.2), notMooc)).join()).toContain('Only a MOOC can be "Awaited"');
+    expect((await problemsOf(STUDENTS, notMooc)).join()).toContain('Only a MOOC can be "Awaited"');
   });
 
   it('refuses a student without marks, changed headings, and files that are not the template', async () => {

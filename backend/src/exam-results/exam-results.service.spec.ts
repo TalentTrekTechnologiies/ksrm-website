@@ -12,7 +12,7 @@ function lookup(subjects: object[], student: object = {}, exam: object = {}) {
     resultExam: { findFirst: jest.fn().mockResolvedValue({ id: 1, title: 'TEST', showMarks: true, ...exam }) },
     resultStudent: {
       findUnique: jest.fn().mockResolvedValue({
-        htNo: HT, name: 'Sample', branch: 'CSE', withheld: false, subjects, sgpa: 7, cgpa: null, backlogs: 0,
+        htNo: HT, name: 'Sample', branch: 'CSE', withheld: false, subjects, sgpa: 7, cgpa: 7.5, backlogs: 0,
         ...student,
       }),
     },
@@ -33,6 +33,7 @@ describe('what a student is sent', () => {
   it('an absent or failed student is not a malpractice case', async () => {
     const r = await lookup([subject({ external: 'AB', grade: 'Ab', points: 0, pass: false }), subject({ grade: 'F', pass: false })], { backlogs: 2 });
     expect(r).toMatchObject({ malpractice: false, backlogs: 2, sgpa: '7.00' });
+    expect(r).not.toHaveProperty('cgpa'); // not shown for now (8 December 2026)
   });
 
   it('a withheld result gives nothing away, not even why', async () => {

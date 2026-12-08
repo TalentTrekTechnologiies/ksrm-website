@@ -29,7 +29,7 @@ async function call(method, path, { token, json, form } = {}) {
 }
 const ht = (i) => `23ZZ1A${String(i).padStart(4, '0')}`;
 const G = [['S', 10, 95], ['A', 9, 84], ['B', 8, 75], ['C', 7, 66], ['D', 6, 55], ['E', 5, 44], ['F', 0, 30]];
-async function workbook(template, n, wrongSgpa = false) {
+async function workbook(template, n, wrongGrade = false) {
   const wb = new ExcelJS.Workbook();
   await wb.xlsx.load(template, { ignoreNodes: ['dataValidations'] });
   const st = wb.getWorksheet('Students'), mk = wb.getWorksheet('Marks');
@@ -38,12 +38,12 @@ async function workbook(template, n, wrongSgpa = false) {
     let cp = 0, c = 0; const subs = [];
     for (let s = 1; s <= 9; s++) {
       const [g, p, t] = G[(i * 7 + s * 3) % G.length]; const cr = s > 6 ? 1.5 : 3;
-      mk.getRow(r++).values = [ht(i), `23A0540${s}`, `Subject ${s}`, 20, t - 20, t, g, p, cr, 'No'];
+      mk.getRow(r++).values = [ht(i), `23A0540${s}`, `Subject ${s}`, 20, t - 20, t, wrongGrade && i === 5 && s === 1 ? (g === 'S' ? 'A' : 'S') : g, wrongGrade && i === 5 && s === 1 ? (g === 'S' ? 9 : 10) : p, cr, 'No'];
       cp += cr * 10 * p; c += cr * 10; subs.push([g, t]);
     }
     const sgpa = Math.floor((cp * 100) / c + 0.5 + 1e-9) / 100;
     truth[ht(i)] = { sgpa: sgpa.toFixed(2), subs };
-    st.getRow(i + 1).values = [ht(i), `Student ${String.fromCharCode(65 + (i % 26))}`, 'CSE', wrongSgpa && i === 5 ? 1.11 : sgpa, null, i === 3 ? 'Yes' : 'No'];
+    st.getRow(i + 1).values = [ht(i), `Student ${String.fromCharCode(65 + (i % 26))}`, 'CSE', i === 3 ? 'Yes' : 'No'];
   }
   return { file: Buffer.from(await wb.xlsx.writeBuffer()), truth };
 }
@@ -65,7 +65,7 @@ ok('template downloads', template.length > 5000);
 const N = 1000;
 const bad = await workbook(template, 20, true);
 let r = await call('POST', '/exam-results/admin', { token: up, form: form(bad.file) });
-ok('one wrong SGPA: nothing saved', r.body.saved === false && r.body.report.problems.length === 1 && (await db.resultExam.count()) === 0, r.body);
+ok('one wrong grade: nothing saved', r.body.saved === false && r.body.report.problems.length === 1 && (await db.resultExam.count()) === 0, r.body);
 const good = await workbook(template, N);
 console.log('file KB', Math.round(good.file.length / 1024));
 let t = Date.now();

@@ -3,15 +3,15 @@
  * database, no file, no clock - so each rule has its own test.
  *
  * Nothing here decides a grade or a mark. The college's figures are shown as
- * given; these rules only refuse a file whose figures do not agree with each
- * other.
+ * given; these rules refuse a file whose figures do not agree with each other.
+ * Only the SGPA is worked out here.
  */
 
 export interface GradeRow {
   grade: string;
   points: number;
   pass: boolean;
-  /** Lowest marks (of 100) that give this pass grade; null when not checked. */
+  /** Lowest percentage that gives this pass grade; null when not checked. */
   from: number | null;
 }
 
@@ -37,8 +37,8 @@ export interface StudentResult {
   htNo: string;
   name: string;
   branch: string | null;
+  /** Worked out here from credits and grade points; never read from the file. */
   sgpa: number | null;
-  cgpa: number | null;
   withheld: boolean;
   subjects: SubjectResult[];
   backlogs: number;
@@ -76,14 +76,16 @@ export function computeSgpa(
 }
 
 /**
- * The pass grade these marks give, or null below the lowest one. R23 rounds any
- * fraction up before the grade is looked up.
+ * The pass grade these marks give, or null below the lowest one. Grades go by
+ * percentage: 45 of 50 (a summer internship) is 90. R23 rounds any fraction up
+ * before the grade is looked up.
  */
 export function gradeForMarks(
   total: number,
   grades: GradeRow[],
+  maxMarks = 100,
 ): GradeRow | null {
-  const marks = Math.ceil(cents(total) / 100);
+  const marks = Math.ceil((cents(total) * 100) / cents(maxMarks));
   let best: GradeRow | null = null;
   for (const g of grades) {
     if (g.from === null || !g.pass || marks < g.from) continue;

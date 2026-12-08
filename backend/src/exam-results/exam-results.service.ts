@@ -144,7 +144,6 @@ export class ExamResultsService {
               withheld: s.withheld,
               subjects: s.subjects as unknown as Prisma.InputJsonValue,
               sgpa: s.sgpa,
-              cgpa: s.cgpa,
               backlogs: s.backlogs,
             })),
           });
@@ -269,7 +268,7 @@ export class ExamResultsService {
       student: { htNo: s.htNo, name: s.name, branch: s.branch },
       withheld: heldForStudent ?? s.withheld,
       ...(s.withheld
-        ? { subjects: [], sgpa: null, cgpa: null, backlogs: null, malpractice: false }
+        ? { subjects: [], sgpa: null, backlogs: null, malpractice: false }
         : {
             // Said separately: it must reach the page also when the marks are hidden.
             malpractice: subjects.some((x) => x.external === 'MP'),
@@ -277,7 +276,6 @@ export class ExamResultsService {
               exam.showMarks ? x : { ...x, internal: null, external: null, total: null },
             ),
             sgpa: s.sgpa === null ? null : Number(s.sgpa).toFixed(2),
-            cgpa: s.cgpa === null ? null : Number(s.cgpa).toFixed(2),
             backlogs: s.backlogs,
           }),
     };

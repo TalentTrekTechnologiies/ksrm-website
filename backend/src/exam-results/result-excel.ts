@@ -28,8 +28,6 @@ export const STUDENT_COLUMNS = [
   'HT No',
   'Name',
   'Branch',
-  'SGPA',
-  'CGPA',
   'Withheld',
 ];
 export const MARK_COLUMNS = [
@@ -43,6 +41,7 @@ export const MARK_COLUMNS = [
   'Grade points',
   'Credits',
   'MOOC',
+  'Max marks',
 ];
 export const GRADE_COLUMNS = ['Grade', 'Grade points', 'Pass', 'From marks'];
 
@@ -175,6 +174,11 @@ function sheetWith(
     problems.add(name, 1, `The sheet "${name}" is missing. Use the template.`);
     return null;
   }
+  const found = columns.map((_, i) => text(read(sheet.getRow(1), i + 1))?.toLowerCase());
+  if (found.some((f) => f === 'sgpa' || f === 'date of birth')) {
+    problems.add(name, 1, 'This is an older template. SGPA is now worked out here, and the Date of birth, SGPA and CGPA columns are gone. Download the new template and copy the rows into it.');
+    return null;
+  }
   let ok = true;
   columns.forEach((want, i) => {
     const found = text(read(sheet.getRow(1), i + 1)) ?? '';
@@ -267,10 +271,8 @@ export async function parseResultFile(
     const name = text(cells[1]);
     if (!HT_NO.test(htNo)) fail(`"${htNo}" is not a hall ticket number.`);
     if (!name || name.length > 150) fail('Name is needed (up to 150 characters).');
-    const sgpa = cells[3] === FORMULA ? undefined : num(cells[3], 'SGPA', 0, 10, fail);
-    const cgpa = cells[4] === FORMULA ? undefined : num(cells[4], 'CGPA', 0, 10, fail);
-    const withheld = cells[5] === null ? false : yesNo(cells[5]);
-    if (withheld === null && cells[5] !== FORMULA) fail('Withheld must be Yes, No or blank.');
+    const withheld = cells[3] === null ? false : yesNo(cells[3]);
+    if (withheld === null && cells[3] !== FORMULA) fail('Withheld must be Yes, No or blank.');
     if (students.has(htNo)) {
       fail(`${htNo} is also in row ${students.get(htNo)!.row}.`);
       continue;
@@ -281,8 +283,7 @@ export async function parseResultFile(
       htNo,
       name: name ?? '',
       branch: text(cells[2]),
-      sgpa: sgpa ?? null,
-      cgpa: cgpa ?? null,
+      sgpa: null,
       withheld: withheld ?? false,
       subjects: [],
       backlogs: 0,
@@ -294,7 +295,7 @@ export async function parseResultFile(
   let marksCount = 0;
   const seen = new Map<string, number>();
   // One subject code must mean the same subject for everyone.
-  const subjectFacts = new Map<string, { title: string; credits: number; row: number }>();
+  const subjectFacts = new Map<string, { title: string; credits: number; max: number; row: number }>();
   const broken = new Set<string>();
   for (let r = 2; r <= markSheet.rowCount; r++) {
     const row = markSheet.getRow(r);
@@ -335,6 +336,11 @@ export async function parseResultFile(
     const gradeText = text(cells[6]);
     const mooc = cells[9] === null ? false : yesNo(cells[9]);
     if (mooc === null) fail('MOOC must be Yes, No or blank.');
+    const givenMax = num(cells[10], 'Max marks', 1, 400, fail);
+    const max = givenMax ?? 100;
+    if (givenMax !== undefined && typeof total === 'number' && total > max) {
+      fail(`Total ${total} is more than the maximum of ${max}.${givenMax === null ? ' Fill Max marks when the subject is not out of 100.' : ''}`);
+    }
     if (mooc && (typeof internal === 'number' || external !== null)) {
       fail('A MOOC has no internal or external marks of the college. Leave both blank; put the certificate marks in Total.');
     }
@@ -357,7 +363,7 @@ export async function parseResultFile(
     if (
       internal === undefined || external === undefined || total === undefined ||
       points === null || points === undefined || credits === null || credits === undefined ||
-      !grade || !title || !code
+      givenMax === undefined || !grade || !title || !code
     ) {
       broken.add(htNo);
       continue;
@@ -373,20 +379,24 @@ export async function parseResultFile(
     // Marks and grade must agree. A fail with 40 or more is possible (the end
     // exam has its own minimum), so only pass grades are looked up.
     if (grade.pass && grade.from !== null && total !== null) {
-      const expected = gradeForMarks(total, gradeList);
+      const expected = gradeForMarks(total, gradeList, max);
       if (expected?.grade !== grade.grade) {
-        fail(`Total ${total} gives ${expected ? `grade ${expected.grade}` : 'a fail'}, but this row says ${grade.grade}.`);
+        fail(`Total ${total}${max === 100 ? '' : ` of ${max}`} gives ${expected ? `grade ${expected.grade}` : 'a fail'}, but this row says ${grade.grade}.`);
       }
     }
     const facts = subjectFacts.get(code);
     if (!facts) {
-      subjectFacts.set(code, { title, credits, row: r });
+      subjectFacts.set(code, { title, credits, max, row: r });
     } else {
       if (facts.title.toLowerCase() !== title.toLowerCase()) {
         fail(`${code} is "${facts.title}" in row ${facts.row}, but "${title}" here.`);
       }
       if (!sameTwoDecimals(facts.credits, credits)) {
         fail(`${code} has ${facts.credits} credits in row ${facts.row}, but ${credits} here.`);
+      }
+      // A MOOC certificate is out of 100 whatever the college's own exam is.
+      if (!mooc && !sameTwoDecimals(facts.max, max)) {
+        fail(`${code} is out of ${facts.max} in row ${facts.row}, but ${max} here.`);
       }
     }
     const subject: SubjectResult = {
@@ -398,60 +408,30 @@ export async function parseResultFile(
   }
 
   // ---- Each student as a whole -------------------------------------------
-  let blankSgpa = 0;
-  let blankSgpaAllPassed = 0;
-  let withCgpa = 0;
   let withAwaited = 0;
-  let mismatches = 0;
-  let mismatchesOtherWay = 0;
-  const other: Rounding = rounding === 'HALF_UP' ? 'TRUNCATE' : 'HALF_UP';
+  const creditsOf = new Map<string, Set<number>>();
   for (const s of students.values()) {
     s.backlogs = s.subjects.filter((x) => !x.pass && !x.awaited).length;
     const awaited = s.subjects.some((x) => x.awaited);
     if (awaited) withAwaited++;
-    if (s.cgpa !== null) withCgpa++;
     if (broken.has(s.htNo)) continue; // its rows are already listed
     if (s.subjects.length === 0) {
       problems.add('Students', s.row, `${s.htNo} has no rows in the Marks sheet.`);
       continue;
     }
-    if (awaited) {
-      // The regulation re-issues the marks sheet when the MOOC result comes.
-      if (s.sgpa !== null) problems.add('Students', s.row, `${s.htNo} has a MOOC awaited, so SGPA must be blank.`);
-      continue;
-    }
-    if (s.sgpa === null) {
-      blankSgpa++;
-      if (s.backlogs === 0) blankSgpaAllPassed++;
-      continue;
-    }
-    const ours = computeSgpa(s.subjects, rounding);
-    if (ours === null || !sameTwoDecimals(ours, s.sgpa)) {
-      mismatches++;
-      const otherWay = computeSgpa(s.subjects, other);
-      if (otherWay !== null && sameTwoDecimals(otherWay, s.sgpa)) mismatchesOtherWay++;
-      problems.add(
-        'Students', s.row,
-        `${s.htNo}: SGPA says ${s.sgpa.toFixed(2)}, but the marks give ${ours === null ? 'none' : ours.toFixed(2)}.`,
-      );
-    }
-  }
-  if (mismatches > 0 && mismatches === mismatchesOtherWay) {
-    problems.add(
-      'Students', 0,
-      `Every SGPA difference disappears with the other rounding (${other === 'TRUNCATE' ? 'cut to two decimals' : 'nearest'}). Check the regulation and choose that rounding if it is right.`,
-    );
+    const credits = s.subjects.reduce((sum, x) => sum + Math.round(x.credits * 100), 0) / 100;
+    const branch = s.branch ?? 'No branch';
+    creditsOf.set(branch, (creditsOf.get(branch) ?? new Set()).add(credits));
+    // The regulation re-issues the marks sheet when the MOOC result comes.
+    s.sgpa = awaited ? null : computeSgpa(s.subjects, rounding);
   }
 
   const warnings: string[] = [];
-  if (blankSgpaAllPassed > 0) {
-    warnings.push(`${blankSgpaAllPassed} student(s) passed every subject but have no SGPA in the file. The page will show no SGPA for them.`);
-  }
-  if (blankSgpa - blankSgpaAllPassed > 0) {
-    warnings.push(`${blankSgpa - blankSgpaAllPassed} student(s) with backlogs have no SGPA in the file. The page will show no SGPA for them.`);
-  }
-  if (withCgpa > 0) {
-    warnings.push(`CGPA of ${withCgpa} student(s) is shown as given. It needs the earlier semesters, so it cannot be checked here.`);
+  if (!problems.any) {
+    // A wrong credit changes every SGPA of a branch and nothing else would show it.
+    const list = [...creditsOf].sort(([a], [b]) => a.localeCompare(b))
+      .map(([b, c]) => `${b} ${[...c].sort((x, y) => x - y).join(' or ')}`);
+    warnings.push(`SGPA is worked out from the credits in the file. Compare the semester's total credits with the syllabus: ${list.join(', ')}.`);
   }
   if (withAwaited > 0) {
     warnings.push(`${withAwaited} student(s) have a MOOC result awaited: no SGPA is shown for them until a new file is published.`);
@@ -495,22 +475,22 @@ export async function resultTemplate(): Promise<Buffer> {
     '',
     'Fill three sheets: Students (one row per student), Marks (one row per student per subject) and Grades (the regulation\'s grade table; R23 is filled in).',
     'Do not change row 1 of any sheet. Paste values only: cells with formulas are refused.',
-    'Students > SGPA: as calculated by the exam cell. The website works it out again from the marks; one difference and nothing is saved. Leave it blank if the college gives no SGPA (for example with backlogs).',
-    'Students > CGPA: optional, shown as given.',
+    'SGPA is not typed. It is worked out from the credits and grade points of every subject; a failed subject counts with 0 points, a subject with 0 credits does not count.',
     'Students > Withheld: Yes to show "withheld" instead of the marks.',
     'Marks > External: a number, AB for absent, MP for malpractice, or blank when there is no external exam.',
     'Marks > Total: must be Internal + External. Grade points must match the Grades sheet. Credits: 0 for a non-credit subject.',
-    'Marks > MOOC: Yes for a SWAYAM/NPTEL subject. Leave Internal and External blank; Total is the certificate marks out of 100. Certificate not received yet: type Awaited as the grade, and leave Total and the student\'s SGPA blank.',
-    'Grades > From marks: the lowest marks (of 100) for each pass grade. Each grade is checked against its marks.',
-    'Example, Students:  23XX1A0501 | Sample Student | CSE | 8.40 | 8.12 | No',
-    'Example, Marks:  23XX1A0501 | 23A05401 | Operating Systems | 26 | 58 | 84 | A | 9 | 3 | No',
+    'Marks > MOOC: Yes for a SWAYAM/NPTEL subject. Leave Internal and External blank; Total is the certificate marks out of 100. Certificate not received yet: type Awaited as the grade and leave Total blank; no SGPA is shown for that student until then.',
+    'Marks > Max marks: leave blank for 100. Type 50 for a summer or industry internship, 200 for the project work.',
+    'Grades > From marks: the lowest percentage for each pass grade. Each grade is checked against its marks: 45 of 50 is 90.',
+    'Example, Students:  23XX1A0501 | Sample Student | CSE | No',
+    'Example, Marks:  23XX1A0501 | 23A05401 | Operating Systems | 26 | 58 | 84 | A | 9 | 3 | No | (blank)',
   ].forEach((line, i) => {
     const row = help.addRow([line]);
     if (i === 0) row.font = { bold: true, size: 14 };
   });
-  const students = sheet('Students', STUDENT_COLUMNS, [14, 34, 12, 9, 9, 11]);
+  const students = sheet('Students', STUDENT_COLUMNS, [14, 34, 12, 11]);
   students.getColumn(1).numFmt = '@';
-  const marks = sheet('Marks', MARK_COLUMNS, [14, 15, 44, 10, 10, 10, 15, 13, 10, 9]);
+  const marks = sheet('Marks', MARK_COLUMNS, [14, 15, 44, 10, 10, 10, 15, 13, 10, 9, 11]);
   marks.getColumn(1).numFmt = '@';
   marks.getColumn(2).numFmt = '@';
   const grades = sheet('Grades', GRADE_COLUMNS, [16, 14, 10, 13]);
@@ -521,7 +501,7 @@ export async function resultTemplate(): Promise<Buffer> {
     type: 'list', allowBlank: true, formulae: ['"Yes,No"'], showErrorMessage: true,
     errorTitle: 'Yes or No', error: 'Choose Yes or No.',
   };
-  addList(students, 'F2:F10001', yesNoList);
+  addList(students, 'D2:D10001', yesNoList);
   addList(marks, 'J2:J150001', yesNoList);
   return Buffer.from(await wb.xlsx.writeBuffer());
 }
