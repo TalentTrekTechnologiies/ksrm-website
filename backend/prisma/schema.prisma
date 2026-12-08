@@ -388,6 +388,9 @@ model Admin {
   departmentId Int?
   lastLoginAt  DateTime?
 
+  // A temporary password: the account can do nothing until it is replaced.
+  mustChangePassword Boolean @default(false)
+
   // Admin Management module - soft-delete + optimistic locking, same
   // pattern as every other CMS module. `isActive` (above) stays the
   // separate enable/disable toggle (a disabled admin still exists and is

@@ -4,6 +4,7 @@ import { ExtractJwt, Strategy } from 'passport-jwt';
 import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../../prisma/prisma.service';
 import { EffectivePermissionsService } from '../effective-permissions.service';
+import { passwordMark } from '../password-mark';
 
 @Injectable()
 export class JwtStrategy extends PassportStrategy(Strategy) {
@@ -25,7 +26,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     });
   }
 
-  async validate(payload: { sub: number; email: string }) {
+  async validate(payload: { sub: number; email: string; pw?: string }) {
     // Re-fetch from the DB on every request (rather than trusting the JWT's
     // own claims) so a deactivated admin or a changed permission set takes
     // effect immediately instead of waiting out the token's 7-day lifetime.
@@ -41,12 +42,20 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
         departmentId: true,
         isActive: true,
         deletedAt: true,
+        password: true,
+        mustChangePassword: true,
       },
     });
 
     if (!admin || !admin.isActive || admin.deletedAt) {
       throw new UnauthorizedException(
         'Account is inactive or no longer exists',
+      );
+    }
+
+    if (payload.pw !== passwordMark(admin.password)) {
+      throw new UnauthorizedException(
+        'The password was changed. Sign in again.',
       );
     }
 
@@ -61,9 +70,15 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     const {
       isActive,
       deletedAt,
+      password: _password,
+      mustChangePassword,
       permissions: _legacyPermissions,
       ...rest
     } = admin;
+    // With a temporary password, the only thing left to do is to change it.
+    if (mustChangePassword) {
+      return { ...rest, isSuperAdmin: false, permissions: [] };
+    }
     return { ...rest, permissions: Array.from(effectivePermissions) };
   }
 }

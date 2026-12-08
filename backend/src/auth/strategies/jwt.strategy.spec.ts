@@ -3,7 +3,11 @@ import { UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtStrategy } from './jwt.strategy';
 import { PrismaService } from '../../prisma/prisma.service';
+import { passwordMark } from '../password-mark';
 import { EffectivePermissionsService } from '../effective-permissions.service';
+
+const password = 'stored-hash';
+const pw = passwordMark(password);
 
 describe('JwtStrategy', () => {
   let strategy: JwtStrategy;
@@ -33,13 +37,14 @@ describe('JwtStrategy', () => {
     prisma.admin.findUnique.mockResolvedValue(null);
 
     await expect(
-      strategy.validate({ sub: 1, email: 'x@y.com' }),
+      strategy.validate({ sub: 1, email: 'x@y.com', pw }),
     ).rejects.toBeInstanceOf(UnauthorizedException);
   });
 
   it('rejects a soft-deleted admin even if isActive is still true', async () => {
     prisma.admin.findUnique.mockResolvedValue({
       id: 3,
+      password,
       email: 'gone@ksrm.edu',
       name: 'Gone',
       isSuperAdmin: false,
@@ -50,7 +55,7 @@ describe('JwtStrategy', () => {
     });
 
     await expect(
-      strategy.validate({ sub: 3, email: 'gone@ksrm.edu' }),
+      strategy.validate({ sub: 3, email: 'gone@ksrm.edu', pw }),
     ).rejects.toBeInstanceOf(UnauthorizedException);
   });
 
@@ -61,6 +66,7 @@ describe('JwtStrategy', () => {
   it('attaches role-resolved permissions, not the legacy Admin.permissions column', async () => {
     prisma.admin.findUnique.mockResolvedValue({
       id: 2,
+      password,
       email: 'editor@ksrm.edu',
       name: 'Editor',
       isSuperAdmin: false,
@@ -75,6 +81,7 @@ describe('JwtStrategy', () => {
     const result = await strategy.validate({
       sub: 2,
       email: 'editor@ksrm.edu',
+      pw,
     });
 
     expect(result.permissions).toEqual(
@@ -88,6 +95,7 @@ describe('JwtStrategy', () => {
   it('does not leak isActive onto the attached user object', async () => {
     prisma.admin.findUnique.mockResolvedValue({
       id: 1,
+      password,
       email: 'a@b.com',
       name: 'A',
       isSuperAdmin: true,
@@ -97,9 +105,40 @@ describe('JwtStrategy', () => {
     });
     effectivePermissions.getEffectivePermissions.mockResolvedValue(new Set());
 
-    const result = await strategy.validate({ sub: 1, email: 'a@b.com' });
+    const result = await strategy.validate({ sub: 1, email: 'a@b.com', pw });
 
     expect(result).not.toHaveProperty('isActive');
     expect(result).not.toHaveProperty('deletedAt');
+  });
+
+  it('ends older sign-ins when the password changes', async () => {
+    prisma.admin.findUnique.mockResolvedValue({
+      id: 1,
+      password: 'a-newer-hash',
+      isActive: true,
+    });
+
+    for (const old of [pw, undefined]) {
+      await expect(
+        strategy.validate({ sub: 1, email: 'a@b.com', pw: old }),
+      ).rejects.toBeInstanceOf(UnauthorizedException);
+    }
+  });
+
+  it('gives a temporary password no rights, and never attaches the password', async () => {
+    prisma.admin.findUnique.mockResolvedValue({
+      id: 1,
+      password,
+      isSuperAdmin: true,
+      mustChangePassword: true,
+      isActive: true,
+    });
+    effectivePermissions.getEffectivePermissions.mockResolvedValue(
+      new Set(['exam_results.publish']),
+    );
+
+    const result = await strategy.validate({ sub: 1, email: 'a@b.com', pw });
+
+    expect(result).toEqual({ id: 1, isSuperAdmin: false, permissions: [] });
   });
 });

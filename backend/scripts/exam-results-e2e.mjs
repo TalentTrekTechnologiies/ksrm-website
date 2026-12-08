@@ -23,6 +23,8 @@ async function call(method, path, { token, json, form } = {}) {
   const headers = {};
   if (token) headers.Authorization = `Bearer ${token}`;
   if (json) headers['Content-Type'] = 'application/json';
+  // Each sign-in comes from another address, so the limit per address is not what is tested.
+  if (path === '/auth/login') headers['X-Forwarded-For'] = `10.9.${Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250)}`;
   const res = await fetch(BASE + path, { method, headers, body: json ? JSON.stringify(json) : form });
   const type = res.headers.get('content-type') ?? '';
   return { status: res.status, headers: res.headers, body: type.includes('json') ? await res.json() : Buffer.from(await res.arrayBuffer()) };
@@ -116,5 +118,47 @@ try { await db.$executeRawUnsafe('UPDATE "ResultExam" SET "publishedById" = "upl
 ok('the database refuses one person doing both', refused);
 const logs = await db.auditLog.findMany({ where: { module: 'exam_results' } });
 ok('audit: every step, no marks', ['CREATE', 'PUBLISH', 'UNPUBLISH', 'REPLACE'].every((x) => logs.some((l) => l.action === x)) && !logs.some((l) => /subjects|sgpa/i.test(l.details ?? '')));
+
+// ---- who may work with results ----
+const login = (email, password) => call('POST', '/auth/login', { json: { email, password } });
+await db.admin.deleteMany({ where: { email: { in: ['head@example.test', 'new.person@example.test', 'boss@example.test'] } } });
+await admin('head@example.test', false);
+const head = await db.admin.findUniqueOrThrow({ where: { email: 'head@example.test' } });
+await db.adminRole.create({ data: { adminId: head.id, roleId: (await db.role.findUniqueOrThrow({ where: { name: 'Exam Results Admin' } })).id } });
+const ht1 = (await login(head.email, 'Test-Only-Pass-123')).body.accessToken;
+ok('staff list: not for the uploader, not without sign-in', (await call('GET', '/exam-results/staff', { token: up })).status === 403 && (await call('GET', '/exam-results/staff')).status === 401);
+ok('the administrator cannot upload', (await call('GET', '/exam-results/admin/template', { token: ht1 })).status === 403);
+const person = { name: 'New Person', email: ' New.Person@example.test ', work: 'RESULTS' };
+r = await call('POST', '/exam-results/staff', { token: ht1, json: person });
+const temp = r.body.password, np = r.body.staff;
+ok('account made, temporary password in this answer only', r.status === 200 && /^.{5}-.{4}-.{5}$/.test(temp) && np.email === 'new.person@example.test' && r.headers.get('cache-control') === 'no-store', r.status);
+ok('the same e-mail twice is refused', (await call('POST', '/exam-results/staff', { token: ht1, json: person })).status === 409);
+ok('a made-up role is refused', (await call('POST', '/exam-results/staff', { token: ht1, json: { ...person, email: 'x@example.test', work: 'SUPER' } })).status === 400);
+const list2 = await call('GET', '/exam-results/staff', { token: ht1 });
+ok('staff list has no passwords', list2.body.some((x) => x.id === np.id) && !/\$2b\$|"password"/.test(JSON.stringify(list2.body)));
+r = await login(np.email, temp);
+let mine = r.body.accessToken;
+ok('a temporary password opens nothing', r.body.admin.mustChangePassword === true && (await call('GET', '/exam-results/admin', { token: mine })).status === 403);
+const change = (token, current, next) => call('POST', '/exam-results/staff/password', { token, json: { current, next } });
+ok('weak, wrong or same passwords refused', (await Promise.all([change(mine, temp, 'short1'), change(mine, 'not-it', 'Good-Pass-4321'), change(mine, temp, temp), change(mine, temp, 'New.Person99x')])).every((x) => x.status === 400));
+ok('own password set', (await change(mine, temp, 'Good-Pass-4321')).status === 200);
+ok('the older sign-in and the temporary password have ended', (await call('GET', '/exam-results/admin', { token: mine })).status === 401 && (await login(np.email, temp)).status === 401);
+mine = (await login(np.email, 'Good-Pass-4321')).body.accessToken;
+ok('now results open', (await call('GET', '/exam-results/admin', { token: mine })).status === 200);
+const act = (id, what) => call('POST', `/exam-results/staff/${id}/${what}`, { token: ht1 });
+ok('access removed at once', (await act(np.id, 'remove-access')).status === 200 && (await call('GET', '/exam-results/admin', { token: mine })).status === 401 && (await login(np.email, 'Good-Pass-4321')).status === 401);
+ok('access given back', (await act(np.id, 'give-access')).status === 200 && !!(await login(np.email, 'Good-Pass-4321')).body.accessToken);
+ok('a reset ends the sign-in', (await act(np.id, 'reset-password')).body.password !== temp && (await call('GET', '/exam-results/admin', { token: mine })).status === 401);
+ok('the administrator cannot remove or reset themselves', (await act(head.id, 'remove-access')).status === 400 && (await act(head.id, 'reset-password')).status === 400);
+const boss = await db.admin.create({ data: { email: 'boss@example.test', name: 'Boss', password: 'x', isSuperAdmin: true, permissions: [] } });
+const norole = await db.admin.findUniqueOrThrow({ where: { email: 'other@example.test' } });
+ok('accounts outside results cannot be reached', (await act(boss.id, 'reset-password')).status === 404 && (await act(norole.id, 'reset-password')).status === 404);
+const staffLogs = await db.auditLog.findMany({ where: { module: 'exam_results_staff' } });
+ok('audit: staff steps, no passwords', ['CREATE', 'DISABLE', 'ENABLE', 'RESET_PASSWORD', 'UPDATE'].every((x) => staffLogs.some((l) => l.action === x)) && !staffLogs.some((l) => (l.details ?? '').includes(temp) || /Good-Pass|\$2b\$/.test(l.details ?? '')));
+const tries = [];
+for (let i = 0; i < 11; i++) tries.push((await login(np.email, 'wrong-password')).status);
+ok('guessing one password is stopped', tries.slice(0, 10).every((x) => x === 401) && tries[10] === 429, tries);
+ok('others still sign in', !!(await login(head.email, 'Test-Only-Pass-123')).body.accessToken);
+
 console.log(failed ? `\n${failed} FAILED` : '\nALL PASSED');
 await db.$disconnect(); process.exit(failed ? 1 : 0);
