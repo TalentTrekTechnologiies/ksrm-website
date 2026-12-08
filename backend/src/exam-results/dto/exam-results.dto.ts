@@ -35,16 +35,16 @@ export class UploadResultDto {
   @IsIn(['true', 'false'])
   showMarks: 'true' | 'false';
 
-  @IsIn(['HALF_UP', 'TRUNCATE'])
-  sgpaRounding: 'HALF_UP' | 'TRUNCATE';
+  @IsIn(['HALF_UP', 'TRUNCATE', 'NONE'])
+  sgpaRounding: 'HALF_UP' | 'TRUNCATE' | 'NONE';
 
   @IsOptional() @Transform(trim) @IsString() @MaxLength(500)
   note?: string;
 }
 
 export class CheckResultDto {
-  @IsIn(['HALF_UP', 'TRUNCATE'])
-  sgpaRounding: 'HALF_UP' | 'TRUNCATE';
+  @IsIn(['HALF_UP', 'TRUNCATE', 'NONE'])
+  sgpaRounding: 'HALF_UP' | 'TRUNCATE' | 'NONE';
 }
 
 export class PublishResultDto {

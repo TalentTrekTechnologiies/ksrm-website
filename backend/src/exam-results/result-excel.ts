@@ -4,7 +4,7 @@ import {
   gradeForMarks,
   GradeRow,
   HT_NO,
-  Rounding,
+  SgpaRule,
   sameTwoDecimals,
   StudentResult,
   SubjectResult,
@@ -192,7 +192,7 @@ function sheetWith(
 
 export async function parseResultFile(
   file: Buffer,
-  rounding: Rounding,
+  sgpaRule: SgpaRule,
 ): Promise<ParsedFile> {
   const problems = new Problems();
   const done = (
@@ -423,11 +423,13 @@ export async function parseResultFile(
     const branch = s.branch ?? 'No branch';
     creditsOf.set(branch, (creditsOf.get(branch) ?? new Set()).add(credits));
     // The regulation re-issues the marks sheet when the MOOC result comes.
-    s.sgpa = awaited ? null : computeSgpa(s.subjects, rounding);
+    s.sgpa = awaited || sgpaRule === 'NONE' ? null : computeSgpa(s.subjects, sgpaRule);
   }
 
   const warnings: string[] = [];
-  if (!problems.any) {
+  if (sgpaRule === 'NONE') {
+    warnings.push('No SGPA is shown, as chosen for a supplementary examination.');
+  } else if (!problems.any) {
     // A wrong credit changes every SGPA of a branch and nothing else would show it.
     const list = [...creditsOf].sort(([a], [b]) => a.localeCompare(b))
       .map(([b, c]) => `${b} ${[...c].sort((x, y) => x - y).join(' or ')}`);

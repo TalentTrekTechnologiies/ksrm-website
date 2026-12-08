@@ -2408,6 +2408,7 @@ enum ResultExamStatus {
 enum SgpaRounding {
   HALF_UP
   TRUNCATE
+  NONE // supplementary: only some subjects are in the file
 }
 
 model ResultExam {

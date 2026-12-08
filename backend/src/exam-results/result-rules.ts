@@ -45,6 +45,8 @@ export interface StudentResult {
 }
 
 export type Rounding = 'HALF_UP' | 'TRUNCATE';
+/** NONE: a supplementary examination. Its file has only the subjects written, so no SGPA can come from it. */
+export type SgpaRule = Rounding | 'NONE';
 
 export const HT_NO = /^[0-9]{2}[A-Z0-9]{8}$/;
 

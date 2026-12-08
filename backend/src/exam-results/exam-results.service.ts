@@ -17,7 +17,7 @@ import {
   WithdrawResultDto,
 } from './dto/exam-results.dto';
 import { ParsedFile, parseResultFile, resultTemplate } from './result-excel';
-import { HT_NO, Rounding, SubjectResult } from './result-rules';
+import { HT_NO, SgpaRule, SubjectResult } from './result-rules';
 
 const AUDIT_MODULE = 'exam_results';
 
@@ -82,7 +82,7 @@ export class ExamResultsService {
   }
 
   /** Checks a file and saves nothing. */
-  async check(file: UploadedResultFile | undefined, rounding: Rounding) {
+  async check(file: UploadedResultFile | undefined, rounding: SgpaRule) {
     return this.report(await this.parse(file, rounding));
   }
 
@@ -233,7 +233,7 @@ export class ExamResultsService {
 
   // ---- helpers ---------------------------------------------------------------
 
-  private async parse(file: UploadedResultFile | undefined, rounding: Rounding): Promise<ParsedFile> {
+  private async parse(file: UploadedResultFile | undefined, rounding: SgpaRule): Promise<ParsedFile> {
     if (!file?.buffer?.length) throw new BadRequestException('Choose the filled results template.');
     return parseResultFile(file.buffer, rounding);
   }

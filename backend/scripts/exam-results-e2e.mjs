@@ -104,11 +104,12 @@ ok('published cannot be deleted', (await call('DELETE', `/exam-results/admin/${e
 ok('withdraw needs a reason', (await call('POST', `/exam-results/admin/${exam.id}/withdraw`, { token: pub, json: { version: pv, reason: '' } })).status === 400);
 r = await call('POST', `/exam-results/admin/${exam.id}/withdraw`, { token: pub, json: { version: pv, reason: 'Test of withdrawing' } });
 ok('withdrawn disappears at once', r.status === 200 && (await call('GET', '/exam-results')).body.length === 0 && (await look(ht(1))).status === 404);
-r = await call('POST', `/exam-results/admin/${exam.id}/replace?version=${r.body.version}`, { token: pub, form: form(good.file, { showMarks: 'false' }) });
+r = await call('POST', `/exam-results/admin/${exam.id}/replace?version=${r.body.version}`, { token: pub, form: form(good.file, { showMarks: 'false', sgpaRounding: 'NONE' }) });
 ok('corrected file after withdrawing', r.body.saved === true && r.body.exam.status === 'DRAFT', r.body);
 ok('now the new uploader cannot publish', (await call('POST', `/exam-results/admin/${exam.id}/publish`, { token: pub, json: { version: r.body.exam.version, checkedHtNos: sample } })).status === 403);
 r = await call('POST', `/exam-results/admin/${exam.id}/publish`, { token: up, json: { version: r.body.exam.version, checkedHtNos: sample } });
 const g = await look(ht(1));
+ok('supplementary: no SGPA', g.body.sgpa === null, g.body.sgpa);
 ok('grades only when marks are hidden', r.status === 200 && g.body.subjects.every((s) => s.total === null && s.internal === null && s.external === null && s.grade), g.body);
 let refused = false;
 try { await db.$executeRawUnsafe('UPDATE "ResultExam" SET "publishedById" = "uploadedById"'); } catch { refused = true; }

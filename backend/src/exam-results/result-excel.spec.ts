@@ -103,6 +103,13 @@ describe('results file', () => {
     expect(await sgpa('TRUNCATE')).toBe(8.66);
   });
 
+  it('gives no SGPA for a supplementary examination, where only some subjects are in the file', async () => {
+    const p = await parseResultFile(await file([STUDENTS[0]], GOOD_MARKS.slice(0, 1)), 'NONE');
+    expect(p.problems).toEqual([]);
+    expect(p.students[0].sgpa).toBeNull();
+    expect(p.warnings).toEqual(['No SGPA is shown, as chosen for a supplementary examination.']);
+  });
+
   it('refuses the older template with SGPA or a date of birth, and says why', async () => {
     for (const old of ['SGPA', 'Date of birth']) {
       const p = await problemsOf(STUDENTS, GOOD_MARKS, 'HALF_UP', (wb) => (wb.getWorksheet('Students')!.getCell('D1').value = old));
