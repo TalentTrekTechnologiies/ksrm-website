@@ -118,6 +118,7 @@ export class ExamResultsService {
     };
     const exam = await this.prisma.$transaction(
       async (tx) => {
+        await this.refuseSameTitle(tx, dto.title, replace?.id);
         let id: number;
         if (replace) {
           // Never the published one: withdraw it first, so the page and the file always agree.
@@ -279,6 +280,24 @@ export class ExamResultsService {
             backlogs: s.backlogs,
           }),
     };
+  }
+
+  /**
+   * One title, one result: students could not tell two with the same title apart, and the same
+   * file uploaded twice would be published twice. Small letters and extra spaces do not count.
+   */
+  private async refuseSameTitle(tx: Prisma.TransactionClient, title: string, except = 0) {
+    // One upload at a time, so a double click cannot pass this check twice.
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(727201)`;
+    const same = await tx.$queryRaw<{ status: string }[]>`
+      SELECT "status"::text AS "status" FROM "ResultExam"
+      WHERE lower(regexp_replace("title", '[[:space:]]+', ' ', 'g')) = lower(regexp_replace(${title}::text, '[[:space:]]+', ' ', 'g'))
+        AND "id" <> ${except}
+      ORDER BY "status" = 'PUBLISHED' DESC LIMIT 1`;
+    if (same.length === 0) return;
+    const state = { DRAFT: 'saved as a draft', PUBLISHED: 'published', WITHDRAWN: 'in the list, withdrawn' }[same[0].status];
+    const next = same[0].status === 'PUBLISHED' ? 'To correct it, withdraw it first and then use "Upload corrected file".' : 'To correct it, use "Upload corrected file" next to it.';
+    throw new ConflictException(`Nothing was saved. A result with this title is already ${state}. ${next} For another examination, change the title.`);
   }
 
   private async find(id: number): Promise<ResultExam> {
