@@ -188,8 +188,10 @@ export class ExamResultsService {
     const exam = await this.find(id);
     const checked = [...new Set(dto.checkedHtNos)];
     const found = await this.prisma.resultStudent.count({ where: { examId: id, htNo: { in: checked } } });
-    if (checked.length < 3 || found !== checked.length) {
-      throw new BadRequestException('Compare at least 3 students of this result with the signed register first.');
+    // A supplementary examination may have only one or two students: then all of them.
+    const needed = Math.min(3, exam.studentCount);
+    if (checked.length < needed || found !== checked.length) {
+      throw new BadRequestException(`Compare at least ${needed} student(s) of this result with the signed register first.`);
     }
     const actual = await this.prisma.resultStudent.count({ where: { examId: id } });
     if (actual !== exam.studentCount) {

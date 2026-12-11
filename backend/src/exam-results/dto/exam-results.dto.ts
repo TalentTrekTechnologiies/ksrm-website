@@ -60,7 +60,7 @@ export class PublishResultDto {
   version: number;
 
   /** Students the publisher compared with the signed register. */
-  @IsArray() @ArrayMinSize(3) @ArrayMaxSize(50)
+  @IsArray() @ArrayMinSize(1) @ArrayMaxSize(50)
   @Matches(/^[0-9]{2}[A-Z0-9]{8}$/, { each: true })
   checkedHtNos: string[];
 }
