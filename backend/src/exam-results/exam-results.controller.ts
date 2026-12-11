@@ -27,6 +27,7 @@ import {
   CheckResultDto,
   LookupResultDto,
   PublishResultDto,
+  StudentsQuery,
   TemplateDto,
   UploadResultDto,
   WithdrawResultDto,
@@ -116,19 +117,12 @@ export class ExamResultsController {
     return this.service.upload(dto, file, req.user, req.requestId, { id, version });
   }
 
-  @Get('admin/:id/sample')
-  @UseGuards(JwtAuthGuard, PermissionsGuard)
-  @RequirePermission('exam_results.view')
-  sample(@Param('id', ParseIntPipe) id: number) {
-    return this.service.sample(id);
-  }
-
-  @Get('admin/:id/students/:htNo')
+  @Get('admin/:id/students')
   @Header('Cache-Control', 'no-store')
   @UseGuards(JwtAuthGuard, PermissionsGuard)
   @RequirePermission('exam_results.view')
-  student(@Param('id', ParseIntPipe) id: number, @Param('htNo') htNo: string, @Request() req) {
-    return this.service.student(id, htNo, req.user, req.requestId);
+  students(@Param('id', ParseIntPipe) id: number, @Query() query: StudentsQuery, @Request() req) {
+    return this.service.students(id, query, req.user, req.requestId);
   }
 
   @Post('admin/:id/publish')

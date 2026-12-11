@@ -5,7 +5,9 @@ import {
   IsOptional,
   IsString,
   Matches,
+  Max,
   MaxLength,
+  Min,
   MinLength,
 } from 'class-validator';
 import type { Programme } from '../result-rules';
@@ -50,6 +52,19 @@ export class TemplateDto {
 export class CheckResultDto extends TemplateDto {
   @IsIn(['HALF_UP', 'TRUNCATE', 'NONE'])
   sgpaRounding: 'HALF_UP' | 'TRUNCATE' | 'NONE';
+}
+
+export class StudentsQuery {
+  @Transform(({ value }) => Number(value)) @IsInt() @Min(1) @Max(10_000)
+  page: number = 1;
+
+  @IsOptional() @IsString() @MaxLength(100)
+  branch?: string;
+
+  /** Any part of a hall ticket number. */
+  @IsOptional() @Transform(({ value }) => (typeof value === 'string' ? value.trim().toUpperCase() : value))
+  @Matches(/^[0-9A-Z]{0,10}$/, { message: 'Search by the hall ticket number.' })
+  search?: string;
 }
 
 export class PublishResultDto {

@@ -13,13 +13,15 @@ import {
   CheckResultDto,
   LookupResultDto,
   PublishResultDto,
+  StudentsQuery,
   UploadResultDto,
   WithdrawResultDto,
 } from './dto/exam-results.dto';
 import { ParsedFile, parseResultFile, resultTemplate } from './result-excel';
-import { HT_NO, Programme, SubjectResult, titleNames } from './result-rules';
+import { Programme, SubjectResult, titleNames } from './result-rules';
 
 const AUDIT_MODULE = 'exam_results';
+const STUDENTS_A_PAGE = 25;
 
 export interface UploadedResultFile {
   originalname: string;
@@ -161,26 +163,29 @@ export class ExamResultsService {
     return { saved: true, report: this.report(parsed), exam };
   }
 
-  /** Students to look at before publishing: the extremes and some at random. */
-  async sample(id: number) {
-    await this.find(id);
-    const picks = await this.prisma.$queryRaw<{ htNo: string }[]>`
-      (SELECT "htNo" FROM "ResultStudent" WHERE "examId" = ${id} AND "sgpa" IS NOT NULL ORDER BY "sgpa" DESC, "htNo" LIMIT 1)
-      UNION (SELECT "htNo" FROM "ResultStudent" WHERE "examId" = ${id} ORDER BY "backlogs" DESC, "htNo" LIMIT 1)
-      UNION (SELECT "htNo" FROM (SELECT "htNo" FROM "ResultStudent" WHERE "examId" = ${id} ORDER BY random() LIMIT 4) r)`;
-    return picks.map((p) => p.htNo);
-  }
-
-  async student(id: number, htNo: string, admin: RequestAdmin, requestId?: string) {
+  /**
+   * What was saved from the file, in the order of the file, with the SGPA worked out here: the
+   * exam cell lays it next to its Excel sheet. Withheld results too, marked as such.
+   */
+  async students(id: number, { page, branch, search }: StudentsQuery, admin: RequestAdmin, requestId?: string) {
     const exam = await this.find(id);
-    const ht = htNo.trim().toUpperCase();
-    const s = HT_NO.test(ht)
-      ? await this.prisma.resultStudent.findUnique({ where: { examId_htNo: { examId: id, htNo: ht } } })
-      : null;
-    if (!s) throw new NotFoundException(`${ht} is not in this result.`);
-    await this.audit(admin, 'VIEW', exam, requestId, { htNo: ht });
-    // The exam cell checks everything, also what the student will not see.
-    return this.toResult({ ...exam, showMarks: true }, { ...s, withheld: false }, s.withheld);
+    const where = { examId: id, ...(branch && { branch }), ...(search && { htNo: { contains: search } }) };
+    const [total, rows, branches] = await Promise.all([
+      this.prisma.resultStudent.count({ where }),
+      this.prisma.resultStudent.findMany({ where, orderBy: { id: 'asc' }, skip: (page - 1) * STUDENTS_A_PAGE, take: STUDENTS_A_PAGE }),
+      this.prisma.resultStudent.findMany({ where: { examId: id, branch: { not: null } }, distinct: ['branch'], select: { branch: true }, orderBy: { branch: 'asc' } }),
+    ]);
+    await this.audit(admin, 'VIEW', exam, requestId, { page, ...(branch && { branch }), ...(search && { search }) });
+    return {
+      total,
+      pageSize: STUDENTS_A_PAGE,
+      branches: branches.map((b) => b.branch),
+      students: rows.map((s) => ({
+        htNo: s.htNo, name: s.name, branch: s.branch, withheld: s.withheld, backlogs: s.backlogs,
+        sgpa: s.sgpa === null ? null : Number(s.sgpa).toFixed(2),
+        subjects: s.subjects as unknown as SubjectResult[],
+      })),
+    };
   }
 
   async publish(id: number, dto: PublishResultDto, admin: RequestAdmin, requestId?: string) {
@@ -253,7 +258,6 @@ export class ExamResultsService {
   private toResult(
     exam: ResultExam,
     s: Prisma.ResultStudentGetPayload<object>,
-    heldForStudent?: boolean,
   ) {
     const subjects = s.subjects as unknown as SubjectResult[];
     return {
@@ -263,7 +267,7 @@ export class ExamResultsService {
         note: exam.note, publishedAt: exam.publishedAt,
       },
       student: { htNo: s.htNo, name: s.name, branch: s.branch },
-      withheld: heldForStudent ?? s.withheld,
+      withheld: s.withheld,
       ...(s.withheld
         ? { subjects: [], sgpa: null, backlogs: null, malpractice: false }
         : {

@@ -91,8 +91,10 @@ ok('a draft cannot take the title of another', (await call('POST', `/exam-result
 ok('an unpublished draft can be deleted', (await call('DELETE', `/exam-results/admin/${extra.id}?version=${extra.version}`, { token: up })).status === 200);
 ok('draft is not public', (await call('GET', '/exam-results')).body.length === 0);
 ok('draft lookup refused', (await call('POST', `/exam-results/${exam.id}/lookup`, { json: { htNo: ht(1) } })).status === 404);
-const sample = (await call('GET', `/exam-results/admin/${exam.id}/sample`, { token: pub })).body;
-ok('students to look at', sample.length >= 3, sample);
+const rowsOf = async (q) => (await call('GET', `/exam-results/admin/${exam.id}/students?${q}`, { token: pub })).body;
+const p1 = await rowsOf('page=1'), p40 = await rowsOf('page=40'), found = await rowsOf(`page=1&branch=CSE&search=${ht(7).toLowerCase()}`);
+ok('everything saved is shown in the order of the file', p1.total === N && p1.students[0].htNo === ht(1) && p1.students[24].htNo === ht(25) && p40.students[24].htNo === ht(1000) && p1.students.every((s) => s.sgpa === good.truth[s.htNo].sgpa && s.subjects.every((x, j) => x.total === good.truth[s.htNo].subs[j][1])), p1.total);
+ok('found by number; only with the role; odd questions refused', found.total === 1 && found.students[0].htNo === ht(7) && (await call('GET', `/exam-results/admin/${exam.id}/students?page=1`, { token: other })).status === 403 && (await call('GET', `/exam-results/admin/${exam.id}/students?page=0`, { token: pub })).status === 400 && (await call('GET', `/exam-results/admin/${exam.id}/students?page=1&search=%25`, { token: pub })).status === 400);
 ok('no role cannot publish', (await call('POST', `/exam-results/admin/${exam.id}/publish`, { token: other, json: { version: exam.version } })).status === 403);
 const two = await Promise.all([1, 2].map(() => call('POST', `/exam-results/admin/${exam.id}/publish`, { token: up, json: { version: exam.version } })));
 ok('the uploader publishes, and a double click publishes once', two.map((x) => x.status).sort().join() === '200,409', two.map((x) => x.status));
