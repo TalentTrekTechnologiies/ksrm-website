@@ -2399,8 +2399,8 @@ enum ExamNotificationType {
 // Exam results (December 2026)
 //
 // The exam cell fills our own Excel template; the server checks every row and
-// works out each SGPA again before anything is saved. One role uploads and publishes,
-// after comparing with the signed register. A hall ticket number alone shows a published result.
+// works out each SGPA again before anything is saved. One role uploads and publishes.
+// A hall ticket number alone shows a published result.
 // -----------------------------------------------------------------------------
 enum ResultExamStatus {
   DRAFT

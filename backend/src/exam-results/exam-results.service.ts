@@ -29,11 +29,10 @@ export interface UploadedResultFile {
 /**
  * Semester results on the college's own website.
  *
- * - One role does everything (decided on 11 December 2026), so the uploader may publish
- *   too. What catches a wrong file is the comparison with the signed register: nothing
- *   is published before at least 3 students were compared.
+ * - One role does everything, and publishing asks for nothing else: the college decided both
+ *   on 11 December 2026. The checks of the file are all that stands before it.
  * - A published result is never edited. It is withdrawn, the corrected file is
- *   uploaded and compared, and published again.
+ *   uploaded, and published again.
  * - No student's marks ever go into the audit log.
  * - A hall ticket number alone shows a result, so anyone who knows the number can see
  *   it. Decided on 7 December 2026; until then the date of birth was asked too.
@@ -162,7 +161,7 @@ export class ExamResultsService {
     return { saved: true, report: this.report(parsed), exam };
   }
 
-  /** Students for the publisher to compare with the signed register: the extremes and some at random. */
+  /** Students to look at before publishing: the extremes and some at random. */
   async sample(id: number) {
     await this.find(id);
     const picks = await this.prisma.$queryRaw<{ htNo: string }[]>`
@@ -186,13 +185,6 @@ export class ExamResultsService {
 
   async publish(id: number, dto: PublishResultDto, admin: RequestAdmin, requestId?: string) {
     const exam = await this.find(id);
-    const checked = [...new Set(dto.checkedHtNos)];
-    const found = await this.prisma.resultStudent.count({ where: { examId: id, htNo: { in: checked } } });
-    // A supplementary examination may have only one or two students: then all of them.
-    const needed = Math.min(3, exam.studentCount);
-    if (checked.length < needed || found !== checked.length) {
-      throw new BadRequestException(`Compare at least ${needed} student(s) of this result with the signed register first.`);
-    }
     const actual = await this.prisma.resultStudent.count({ where: { examId: id } });
     if (actual !== exam.studentCount) {
       throw new ConflictException(`The file had ${exam.studentCount} students but ${actual} are saved. Upload the file again.`);
@@ -206,7 +198,7 @@ export class ExamResultsService {
     });
     if (changed.count !== 1) throw this.stale();
     const after = await this.find(id);
-    await this.audit(admin, 'PUBLISH', after, requestId, { checkedHtNos: checked, uploadedBy: after.uploadedByName });
+    await this.audit(admin, 'PUBLISH', after, requestId, { uploadedBy: after.uploadedByName });
     return after;
   }
 

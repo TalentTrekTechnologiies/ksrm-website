@@ -44,37 +44,28 @@ describe('what a student is sent', () => {
 });
 
 describe('publishing', () => {
-  const publish = async (found: number, students = 40, sent = 3) => {
-    const exam = { id: 1, status: 'DRAFT', version: 1, uploadedById: 7, uploadedByName: 'Sample', studentCount: students };
+  const publish = async (saved: number) => {
+    const exam = { id: 1, status: 'DRAFT', version: 1, uploadedById: 7, uploadedByName: 'Sample', studentCount: 40 };
     const updateMany = jest.fn().mockResolvedValue({ count: 1 });
     const prisma = {
       resultExam: { findUnique: jest.fn().mockResolvedValue(exam), updateMany },
-      resultStudent: { count: jest.fn().mockResolvedValueOnce(found).mockResolvedValue(students) },
+      resultStudent: { count: jest.fn().mockResolvedValue(saved) },
     };
     const log = jest.fn();
     const service = new ExamResultsService(prisma as never, { log } as never);
     const me = { id: 7, name: 'Sample', email: 's@example.test' };
-    const done = service.publish(1, { version: 1, checkedHtNos: ['23ZZ1A0501', '23ZZ1A0502', '23ZZ1A0503'].slice(0, sent) }, me as never);
-    return { done, log, updateMany };
+    return { done: service.publish(1, { version: 1 }, me as never), log, updateMany };
   };
 
-  it('the uploader may publish after comparing three students, and the log says who did both', async () => {
-    const { done, log } = await publish(3);
+  it('the uploader publishes, and the log says who did both', async () => {
+    const { done, log } = await publish(40);
     await done;
     expect(log).toHaveBeenCalledWith(expect.objectContaining({ action: 'PUBLISH', adminName: 'Sample', details: expect.objectContaining({ uploadedBy: 'Sample' }) }));
   });
 
-  it('a supplementary with two students needs both, not three', async () => {
-    const both = await publish(2, 2, 2);
-    await both.done;
-    expect(both.log).toHaveBeenCalled();
-    const one = await publish(1, 2, 1);
-    await expect(one.done).rejects.toThrow('Compare at least 2 student');
-  });
-
-  it('nobody publishes without comparing three students of this result', async () => {
-    const { done, updateMany } = await publish(2);
-    await expect(done).rejects.toThrow('Compare at least 3 student');
+  it('a result that was not saved whole is not published', async () => {
+    const { done, updateMany } = await publish(39);
+    await expect(done).rejects.toThrow('Upload the file again');
     expect(updateMany).not.toHaveBeenCalled();
   });
 });

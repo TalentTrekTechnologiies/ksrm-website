@@ -92,10 +92,9 @@ ok('an unpublished draft can be deleted', (await call('DELETE', `/exam-results/a
 ok('draft is not public', (await call('GET', '/exam-results')).body.length === 0);
 ok('draft lookup refused', (await call('POST', `/exam-results/${exam.id}/lookup`, { json: { htNo: ht(1) } })).status === 404);
 const sample = (await call('GET', `/exam-results/admin/${exam.id}/sample`, { token: pub })).body;
-ok('sample to compare', sample.length >= 3, sample);
-ok('publish needs 3 real students', (await call('POST', `/exam-results/admin/${exam.id}/publish`, { token: pub, json: { version: exam.version, checkedHtNos: [ht(1), ht(2), '23ZZ1A9999'] } })).status === 400);
-ok('no role cannot publish', (await call('POST', `/exam-results/admin/${exam.id}/publish`, { token: other, json: { version: exam.version, checkedHtNos: sample } })).status === 403);
-const two = await Promise.all([1, 2].map(() => call('POST', `/exam-results/admin/${exam.id}/publish`, { token: up, json: { version: exam.version, checkedHtNos: sample } })));
+ok('students to look at', sample.length >= 3, sample);
+ok('no role cannot publish', (await call('POST', `/exam-results/admin/${exam.id}/publish`, { token: other, json: { version: exam.version } })).status === 403);
+const two = await Promise.all([1, 2].map(() => call('POST', `/exam-results/admin/${exam.id}/publish`, { token: up, json: { version: exam.version } })));
 ok('the uploader publishes, and a double click publishes once', two.map((x) => x.status).sort().join() === '200,409', two.map((x) => x.status));
 const list = (await call('GET', '/exam-results')).body;
 ok('public list has no names of staff', list.length === 1 && !JSON.stringify(list).match(/uploader|publisher|sha/i), list);
@@ -122,7 +121,7 @@ r = await call('POST', `/exam-results/admin/${exam.id}/withdraw`, { token: pub, 
 ok('withdrawn disappears at once', r.status === 200 && (await call('GET', '/exam-results')).body.length === 0 && (await look(ht(1))).status === 404);
 r = await call('POST', `/exam-results/admin/${exam.id}/replace?version=${r.body.version}`, { token: pub, form: form(good.file, { showMarks: 'false', sgpaRounding: 'NONE' }) });
 ok('corrected file after withdrawing', r.body.saved === true && r.body.exam.status === 'DRAFT', r.body);
-r = await call('POST', `/exam-results/admin/${exam.id}/publish`, { token: up, json: { version: r.body.exam.version, checkedHtNos: sample } });
+r = await call('POST', `/exam-results/admin/${exam.id}/publish`, { token: up, json: { version: r.body.exam.version } });
 const g = await look(ht(1));
 ok('supplementary: no SGPA', g.body.sgpa === null, g.body.sgpa);
 ok('grades only when marks are hidden', r.status === 200 && g.body.subjects.every((s) => s.total === null && s.internal === null && s.external === null && s.grade), g.body);

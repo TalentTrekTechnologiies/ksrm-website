@@ -1,8 +1,5 @@
 import { Transform } from 'class-transformer';
 import {
-  ArrayMaxSize,
-  ArrayMinSize,
-  IsArray,
   IsIn,
   IsInt,
   IsOptional,
@@ -58,11 +55,6 @@ export class CheckResultDto extends TemplateDto {
 export class PublishResultDto {
   @IsInt()
   version: number;
-
-  /** Students the publisher compared with the signed register. */
-  @IsArray() @ArrayMinSize(1) @ArrayMaxSize(50)
-  @Matches(/^[0-9]{2}[A-Z0-9]{8}$/, { each: true })
-  checkedHtNos: string[];
 }
 
 export class WithdrawResultDto {
