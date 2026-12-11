@@ -14,7 +14,6 @@ import { AddStaffDto, ChangePasswordDto } from './dto/results-staff.dto';
 
 const AUDIT_MODULE = 'exam_results_staff';
 export const RESULTS_ROLE = 'Exam Results';
-export const ADMIN_ROLE = 'Exam Results Admin';
 
 // No letters or digits that look alike: these are read out or copied from paper once.
 const LETTERS = 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKMNPQRSTUVWXYZ';
@@ -34,7 +33,7 @@ const ONLY_RESULTS: Prisma.AdminWhereInput = {
   deletedAt: null,
   roles: {
     some: {},
-    every: { role: { name: { in: [RESULTS_ROLE, ADMIN_ROLE] } } },
+    every: { role: { name: RESULTS_ROLE } },
   },
 };
 
@@ -45,15 +44,9 @@ const SELECT = {
   isActive: true,
   lastLoginAt: true,
   mustChangePassword: true,
-  roles: { select: { role: { select: { name: true } } } },
 } satisfies Prisma.AdminSelect;
 
 type Row = Prisma.AdminGetPayload<{ select: typeof SELECT }>;
-
-const toStaff = ({ roles, ...a }: Row) => ({
-  ...a,
-  work: roles.some((r) => r.role.name === ADMIN_ROLE) ? 'ADMIN' : 'RESULTS',
-});
 
 @Injectable()
 export class ResultsStaffService {
@@ -62,20 +55,19 @@ export class ResultsStaffService {
     private readonly auditLog: AuditLogService,
   ) {}
 
-  async list() {
-    const rows = await this.prisma.admin.findMany({
+  list() {
+    return this.prisma.admin.findMany({
       where: ONLY_RESULTS,
       select: SELECT,
       orderBy: [{ isActive: 'desc' }, { name: 'asc' }],
     });
-    return rows.map(toStaff);
   }
 
   /** The temporary password is in this one answer and nowhere else. */
   async add(dto: AddStaffDto, actor: RequestAdmin, requestId?: string) {
     const password = temporaryPassword();
     const role = await this.prisma.role.findUniqueOrThrow({
-      where: { name: dto.work === 'ADMIN' ? ADMIN_ROLE : RESULTS_ROLE },
+      where: { name: RESULTS_ROLE },
     });
     const taken = await this.prisma.admin.findFirst({
       where: { email: { equals: dto.email, mode: 'insensitive' } },
@@ -103,8 +95,8 @@ export class ResultsStaffService {
         throw this.emailTaken();
       throw e;
     }
-    await this.log('CREATE', row, actor, requestId, { work: dto.work });
-    return { staff: toStaff(row), password };
+    await this.log('CREATE', row, actor, requestId);
+    return { staff: row, password };
   }
 
   async resetPassword(id: number, actor: RequestAdmin, requestId?: string) {
@@ -124,7 +116,7 @@ export class ResultsStaffService {
       select: SELECT,
     });
     await this.log('RESET_PASSWORD', row, actor, requestId);
-    return { staff: toStaff(row), password };
+    return { staff: row, password };
   }
 
   /** Accounts are never deleted: their names stay on the results they uploaded and published. */
@@ -134,7 +126,7 @@ export class ResultsStaffService {
     actor: RequestAdmin,
     requestId?: string,
   ) {
-    // Nobody can remove their own access, so one administrator always remains.
+    // Nobody can remove their own access, so one person always remains.
     if (id === actor.id)
       throw new BadRequestException('You cannot remove your own access.');
     await this.find(id);
@@ -144,7 +136,7 @@ export class ResultsStaffService {
       select: SELECT,
     });
     await this.log(isActive ? 'ENABLE' : 'DISABLE', row, actor, requestId);
-    return toStaff(row);
+    return row;
   }
 
   async changeOwnPassword(

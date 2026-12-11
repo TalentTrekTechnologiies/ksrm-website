@@ -27,6 +27,7 @@ import {
   CheckResultDto,
   LookupResultDto,
   PublishResultDto,
+  TemplateDto,
   UploadResultDto,
   WithdrawResultDto,
 } from './dto/exam-results.dto';
@@ -75,8 +76,8 @@ export class ExamResultsController {
   @Get('admin/template')
   @UseGuards(JwtAuthGuard, PermissionsGuard)
   @RequirePermission('exam_results.upload')
-  async template(@Res() res: Response) {
-    const file = await this.service.template();
+  async template(@Query() dto: TemplateDto, @Res() res: Response) {
+    const file = await this.service.template(dto.programme);
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
     res.setHeader('Content-Disposition', 'attachment; filename="results-template.xlsx"');
     res.send(file);
@@ -88,7 +89,7 @@ export class ExamResultsController {
   @RequirePermission('exam_results.upload')
   @UseInterceptors(excel)
   check(@UploadedFile() file: UploadedResultFile, @Body() dto: CheckResultDto) {
-    return this.service.check(file, dto.sgpaRounding);
+    return this.service.check(file, dto);
   }
 
   @Post('admin')

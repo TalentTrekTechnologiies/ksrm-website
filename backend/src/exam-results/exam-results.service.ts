@@ -1,7 +1,6 @@
 import {
   BadRequestException,
   ConflictException,
-  ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -11,13 +10,14 @@ import { AuditLogData, AuditLogService } from '../audit-log/audit-log.service';
 import { RequestAdmin } from '../homepage/types';
 import { PrismaService } from '../prisma/prisma.service';
 import {
+  CheckResultDto,
   LookupResultDto,
   PublishResultDto,
   UploadResultDto,
   WithdrawResultDto,
 } from './dto/exam-results.dto';
 import { ParsedFile, parseResultFile, resultTemplate } from './result-excel';
-import { HT_NO, SgpaRule, SubjectResult } from './result-rules';
+import { HT_NO, Programme, SubjectResult, titleNames } from './result-rules';
 
 const AUDIT_MODULE = 'exam_results';
 
@@ -29,9 +29,11 @@ export interface UploadedResultFile {
 /**
  * Semester results on the college's own website.
  *
- * - One person uploads, a different person publishes (the database refuses it too).
+ * - One role does everything (decided on 11 December 2026), so the uploader may publish
+ *   too. What catches a wrong file is the comparison with the signed register: nothing
+ *   is published before at least 3 students were compared.
  * - A published result is never edited. It is withdrawn, the corrected file is
- *   uploaded, and someone else publishes it again.
+ *   uploaded and compared, and published again.
  * - No student's marks ever go into the audit log.
  * - A hall ticket number alone shows a result, so anyone who knows the number can see
  *   it. Decided on 7 December 2026; until then the date of birth was asked too.
@@ -73,8 +75,8 @@ export class ExamResultsService {
 
   // ---- exam cell -----------------------------------------------------------
 
-  template() {
-    return resultTemplate();
+  template(programme: Programme) {
+    return resultTemplate(programme);
   }
 
   listAdmin() {
@@ -82,8 +84,8 @@ export class ExamResultsService {
   }
 
   /** Checks a file and saves nothing. */
-  async check(file: UploadedResultFile | undefined, rounding: SgpaRule) {
-    return this.report(await this.parse(file, rounding));
+  async check(file: UploadedResultFile | undefined, dto: CheckResultDto) {
+    return this.report(await this.parse(file, dto));
   }
 
   async upload(
@@ -93,7 +95,10 @@ export class ExamResultsService {
     requestId?: string,
     replace?: { id: number; version: number },
   ) {
-    const parsed = await this.parse(file, dto.sgpaRounding);
+    if (!titleNames(dto.title, dto.programme)) {
+      throw new BadRequestException(`Nothing was saved. Write ${dto.programme} in the title and no other programme: students choose their result by the title.`);
+    }
+    const parsed = await this.parse(file, dto);
     if (parsed.problems.length > 0) {
       return { saved: false, report: this.report(parsed), exam: null };
     }
@@ -181,9 +186,6 @@ export class ExamResultsService {
 
   async publish(id: number, dto: PublishResultDto, admin: RequestAdmin, requestId?: string) {
     const exam = await this.find(id);
-    if (exam.uploadedById === admin.id) {
-      throw new ForbiddenException('You uploaded this result, so another person must check and publish it.');
-    }
     const checked = [...new Set(dto.checkedHtNos)];
     const found = await this.prisma.resultStudent.count({ where: { examId: id, htNo: { in: checked } } });
     if (checked.length < 3 || found !== checked.length) {
@@ -194,7 +196,7 @@ export class ExamResultsService {
       throw new ConflictException(`The file had ${exam.studentCount} students but ${actual} are saved. Upload the file again.`);
     }
     const changed = await this.prisma.resultExam.updateMany({
-      where: { id, version: dto.version, status: 'DRAFT', uploadedById: { not: admin.id } },
+      where: { id, version: dto.version, status: 'DRAFT' },
       data: {
         status: 'PUBLISHED', publishedById: admin.id, publishedByName: admin.name,
         publishedAt: new Date(), version: { increment: 1 },
@@ -202,7 +204,7 @@ export class ExamResultsService {
     });
     if (changed.count !== 1) throw this.stale();
     const after = await this.find(id);
-    await this.audit(admin, 'PUBLISH', after, requestId, { checkedHtNos: checked });
+    await this.audit(admin, 'PUBLISH', after, requestId, { checkedHtNos: checked, uploadedBy: after.uploadedByName });
     return after;
   }
 
@@ -234,9 +236,9 @@ export class ExamResultsService {
 
   // ---- helpers ---------------------------------------------------------------
 
-  private async parse(file: UploadedResultFile | undefined, rounding: SgpaRule): Promise<ParsedFile> {
+  private async parse(file: UploadedResultFile | undefined, dto: CheckResultDto): Promise<ParsedFile> {
     if (!file?.buffer?.length) throw new BadRequestException('Choose the filled results template.');
-    return parseResultFile(file.buffer, rounding);
+    return parseResultFile(file.buffer, dto.sgpaRounding, dto.programme);
   }
 
   /** What the uploader looks at. */

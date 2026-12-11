@@ -11,6 +11,8 @@ import {
   MaxLength,
   MinLength,
 } from 'class-validator';
+import type { Programme } from '../result-rules';
+import { PROGRAMMES } from '../result-rules';
 
 const trim = ({ value }: { value: unknown }) =>
   typeof value === 'string' ? value.trim() : value;
@@ -20,8 +22,9 @@ export class UploadResultDto {
   @Transform(trim) @IsString() @MinLength(5) @MaxLength(200)
   title: string;
 
-  @Transform(trim) @IsString() @MinLength(2) @MaxLength(40)
-  programme: string;
+  // One of the list, not free text: the checks of the file go by it.
+  @IsIn(PROGRAMMES)
+  programme: Programme;
 
   @Transform(trim) @IsString() @MinLength(1) @MaxLength(20)
   semester: string;
@@ -42,7 +45,12 @@ export class UploadResultDto {
   note?: string;
 }
 
-export class CheckResultDto {
+export class TemplateDto {
+  @IsIn(PROGRAMMES)
+  programme: Programme;
+}
+
+export class CheckResultDto extends TemplateDto {
   @IsIn(['HALF_UP', 'TRUNCATE', 'NONE'])
   sgpaRounding: 'HALF_UP' | 'TRUNCATE' | 'NONE';
 }

@@ -36,9 +36,9 @@ const MODULE_ACTIONS: Record<string, readonly string[]> = {
   gallery: [...CRUD_ACTIONS, 'restore'],
   placements: [...CRUD_ACTIONS, 'restore'],
   exam_notifications: CRUD_ACTIONS,
-  // Semester results. Not CRUD: a result is uploaded by one person, published by
-  // another, and withdrawn - never edited in place.
-  exam_results: ['view', 'upload', 'publish'],
+  // Semester results. Not CRUD: a result is uploaded, compared with the signed
+  // register, published, and withdrawn - never edited in place.
+  exam_results: ['view', 'upload', 'publish', 'staff'],
   research: CRUD_ACTIONS,
   downloads: [...CRUD_ACTIONS, 'restore'],
   committees: [...CRUD_ACTIONS, 'restore'],
@@ -159,6 +159,7 @@ const ACTION_VERBS: Record<string, string> = {
   edit: 'Edit',
   publish: 'Publish',
   upload: 'Upload',
+  staff: 'Give and remove access to',
   restore: 'Restore',
   preview: 'Preview draft/unpublished',
   'seo.edit': 'Edit SEO settings for',
@@ -449,12 +450,13 @@ const ROLES: {
       ...MEDIA_UPLOAD,
     ],
   },
-  // Must match migration 20261207090000_exam_results, which creates it on a
-  // live database without a reseed.
+  // Must match migrations 20261207090000_exam_results and
+  // 20261211170000_exam_results_one_role, which make it on a live database
+  // without a reseed.
   {
     name: 'Exam Results',
     description:
-      'Uploads, publishes and withdraws semester results. The person who uploads a result cannot publish it, so give this role to at least two people.',
+      'Uploads, publishes and withdraws semester results, and manages the accounts of the exam cell.',
     isSystemRole: true,
     permissionKeys: [...permissionsFor('exam_results')],
   },

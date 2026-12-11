@@ -42,3 +42,31 @@ describe('what a student is sent', () => {
     expect(JSON.stringify(r)).not.toContain('Operating');
   });
 });
+
+describe('publishing', () => {
+  const publish = async (found: number) => {
+    const exam = { id: 1, status: 'DRAFT', version: 1, uploadedById: 7, uploadedByName: 'Sample', studentCount: 40 };
+    const updateMany = jest.fn().mockResolvedValue({ count: 1 });
+    const prisma = {
+      resultExam: { findUnique: jest.fn().mockResolvedValue(exam), updateMany },
+      resultStudent: { count: jest.fn().mockResolvedValueOnce(found).mockResolvedValue(40) },
+    };
+    const log = jest.fn();
+    const service = new ExamResultsService(prisma as never, { log } as never);
+    const me = { id: 7, name: 'Sample', email: 's@example.test' };
+    const done = service.publish(1, { version: 1, checkedHtNos: ['23ZZ1A0501', '23ZZ1A0502', '23ZZ1A0503'] }, me as never);
+    return { done, log, updateMany };
+  };
+
+  it('the uploader may publish after comparing three students, and the log says who did both', async () => {
+    const { done, log } = await publish(3);
+    await done;
+    expect(log).toHaveBeenCalledWith(expect.objectContaining({ action: 'PUBLISH', adminName: 'Sample', details: expect.objectContaining({ uploadedBy: 'Sample' }) }));
+  });
+
+  it('nobody publishes without comparing three students of this result', async () => {
+    const { done, updateMany } = await publish(2);
+    await expect(done).rejects.toThrow('Compare at least 3 students');
+    expect(updateMany).not.toHaveBeenCalled();
+  });
+});

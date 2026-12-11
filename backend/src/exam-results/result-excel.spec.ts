@@ -3,7 +3,9 @@ import { parseResultFile, resultTemplate } from './result-excel';
 import {
   computeSgpa,
   gradeForMarks,
+  Programme,
   Rounding,
+  titleNames,
 } from './result-rules';
 
 /** All made up. Hall ticket numbers use the college code ZZ, which no college has. */
@@ -25,9 +27,9 @@ const GOOD_MARKS: Row[] = [
   ['23ZZ1A0502', '23A05451', 'OS Lab', 20, 40, 60, 'C', 7, 1.5, null],
 ];
 
-async function file(students: Row[], marks: Row[], change?: (wb: ExcelJS.Workbook) => void) {
+async function file(students: Row[], marks: Row[], change?: (wb: ExcelJS.Workbook) => void, template: Programme = 'B.Tech') {
   const wb = new ExcelJS.Workbook();
-  await wb.xlsx.load((await resultTemplate()) as unknown as ArrayBuffer, {
+  await wb.xlsx.load((await resultTemplate(template)) as unknown as ArrayBuffer, {
     ignoreNodes: ['dataValidations'],
   } as never);
   const put = (name: string, rows: Row[]) =>
@@ -43,7 +45,7 @@ async function file(students: Row[], marks: Row[], change?: (wb: ExcelJS.Workboo
 // (3x9 + 3x8 + 1.5x9) / 7.5 = 8.60;  (0 + 3x7 + 1.5x7) / 7.5 = 4.20
 
 async function problemsOf(students: Row[], marks: Row[], rounding: Rounding = 'HALF_UP', change?: (wb: ExcelJS.Workbook) => void) {
-  const p = await parseResultFile(await file(students, marks, change), rounding);
+  const p = await parseResultFile(await file(students, marks, change), rounding, 'B.Tech');
   return p.problems.map((x) => `${x.sheet} ${x.row}: ${x.message}`);
 }
 
@@ -79,7 +81,7 @@ describe('result rules', () => {
 
 describe('results file', () => {
   it('reads a correct file exactly', async () => {
-    const p = await parseResultFile(await file(STUDENTS, GOOD_MARKS), 'HALF_UP');
+    const p = await parseResultFile(await file(STUDENTS, GOOD_MARKS), 'HALF_UP', 'B.Tech');
     expect(p.problems).toEqual([]);
     expect(p.students).toHaveLength(2);
     expect(p.marksCount).toBe(7);
@@ -98,13 +100,13 @@ describe('results file', () => {
       ['23ZZ1A0501', 'A2', 'Two', null, null, 84, 'A', 9, 1, null],
       ['23ZZ1A0501', 'A3', 'Three', null, null, 75, 'B', 8, 1, null],
     ];
-    const sgpa = async (r: Rounding) => (await parseResultFile(await file([STUDENTS[0]], marks), r)).students[0].sgpa;
+    const sgpa = async (r: Rounding) => (await parseResultFile(await file([STUDENTS[0]], marks), r, 'B.Tech')).students[0].sgpa;
     expect(await sgpa('HALF_UP')).toBe(8.67);
     expect(await sgpa('TRUNCATE')).toBe(8.66);
   });
 
   it('gives no SGPA for a supplementary examination, where only some subjects are in the file', async () => {
-    const p = await parseResultFile(await file([STUDENTS[0]], GOOD_MARKS.slice(0, 1)), 'NONE');
+    const p = await parseResultFile(await file([STUDENTS[0]], GOOD_MARKS.slice(0, 1)), 'NONE', 'B.Tech');
     expect(p.problems).toEqual([]);
     expect(p.students[0].sgpa).toBeNull();
     expect(p.warnings).toEqual(['No SGPA is shown, as chosen for a supplementary examination.']);
@@ -121,7 +123,7 @@ describe('results file', () => {
     const extra = (total: number, grade: string, points: number, max: number | null): Row[] => [
       ...GOOD_MARKS, ['23ZZ1A0501', '2305751', 'Industry Internship', null, total, total, grade, points, 2, null, max],
     ];
-    const p = await parseResultFile(await file(STUDENTS, extra(45, 'S', 10, 50)), 'HALF_UP');
+    const p = await parseResultFile(await file(STUDENTS, extra(45, 'S', 10, 50)), 'HALF_UP', 'B.Tech');
     expect(p.problems).toEqual([]);
     expect(p.students[0].sgpa).toBe(8.89); // (64.5 + 20) / 9.5
     expect(await problemsOf(STUDENTS, extra(150, 'B', 8, 200))).toEqual([]);
@@ -159,14 +161,14 @@ describe('results file', () => {
 
   it('allows a fail with 40 or more: the end exam has its own minimum', async () => {
     const marks = changed(changed(changed(changed(GOOD_MARKS, 5, 3, 30), 5, 4, 20), 5, 5, 50), 5, 6, 'F');
-    const p = await parseResultFile(await file(STUDENTS, changed(marks, 5, 7, 0)), 'HALF_UP');
+    const p = await parseResultFile(await file(STUDENTS, changed(marks, 5, 7, 0)), 'HALF_UP', 'B.Tech');
     expect(p.problems).toEqual([]);
     expect(p.students[1].sgpa).toBe(1.4); // only the lab counts: 10.5 / 7.5
   });
 
   it('takes malpractice (MP) with a fail grade and refuses it with a pass', async () => {
     expect(await problemsOf(STUDENTS, changed(GOOD_MARKS, 4, 4, 'mp'))).toEqual([]);
-    const p = await parseResultFile(await file(STUDENTS, changed(GOOD_MARKS, 4, 4, 'MP')), 'HALF_UP');
+    const p = await parseResultFile(await file(STUDENTS, changed(GOOD_MARKS, 4, 4, 'MP')), 'HALF_UP', 'B.Tech');
     expect(p.students[1].subjects[0]).toMatchObject({ external: 'MP', pass: false });
     expect((await problemsOf(STUDENTS, changed(GOOD_MARKS, 0, 4, 'MP'))).join()).toContain('External is MP, but grade A is a pass');
   });
@@ -175,7 +177,7 @@ describe('results file', () => {
     const mooc = GOOD_MARKS.map((r, i) =>
       i === 1 ? ['23ZZ1A0501', '23A05402', 'Databases', null, null, 75, 'B', 8, 3, 'Yes'] : r,
     ) as Row[];
-    const p = await parseResultFile(await file(STUDENTS, mooc), 'HALF_UP');
+    const p = await parseResultFile(await file(STUDENTS, mooc), 'HALF_UP', 'B.Tech');
     expect(p.problems).toEqual([]);
     expect(p.students[0].subjects[1]).toMatchObject({ mooc: true, internal: null, external: null, total: 75 });
     // The other student wrote the same subject.
@@ -187,7 +189,7 @@ describe('results file', () => {
     const awaited = GOOD_MARKS.map((r, i) =>
       i === 1 ? ['23ZZ1A0501', '23A05402', 'Databases', null, null, null, 'Awaited', null, 3, 'Yes'] : r,
     ) as Row[];
-    const p = await parseResultFile(await file(STUDENTS, awaited), 'HALF_UP');
+    const p = await parseResultFile(await file(STUDENTS, awaited), 'HALF_UP', 'B.Tech');
     expect(p.problems).toEqual([]);
     expect(p.students.map((s) => s.sgpa)).toEqual([null, 4.2]);
     expect(p.students[0].backlogs).toBe(0);
@@ -200,9 +202,69 @@ describe('results file', () => {
     expect((await problemsOf(STUDENTS, GOOD_MARKS.slice(0, 4))).join()).toContain('23ZZ1A0502 has no rows in the Marks sheet');
     expect((await problemsOf(STUDENTS, GOOD_MARKS, 'HALF_UP', (wb) => (wb.getWorksheet('Marks')!.getCell('D1').value = 'Int'))).join())
       .toContain('Column 4 must be "Internal"');
-    const csv = await parseResultFile(Buffer.from('HT No,Name\n1,2'), 'HALF_UP');
+    const csv = await parseResultFile(Buffer.from('HT No,Name\n1,2'), 'HALF_UP', 'B.Tech');
     expect(csv.problems[0].message).toContain('.xlsx');
-    const fake = await parseResultFile(Buffer.from('PK not really a zip'), 'HALF_UP');
+    const fake = await parseResultFile(Buffer.from('PK not really a zip'), 'HALF_UP', 'B.Tech');
     expect(fake.problems[0].message).toContain('could not be read');
+  });
+});
+
+describe('MBA and B.Tech are kept apart', () => {
+  const MBA_STUDENTS: Row[] = [['25ZZ1E0001', 'Sample Manager', 'MBA', null]];
+  // Two theory subjects of 4 credits, a college-marks-only one of 2, the project work of 10.
+  const MBA_MARKS: Row[] = [
+    ['25ZZ1E0001', '251E00101', 'Management', 30, 54, 84, 'A', 9, 4, null],
+    ['25ZZ1E0001', '251E00102', 'Business Law', 26, 24, 50, 'D', 6, 4, null],
+    ['25ZZ1E0001', '251E00109', 'Experiential Learning', 70, null, 70, 'B', 8, 2, null],
+    ['25ZZ1E0001', '251E00401', 'Project Work', 80, 50, 130, 'C', 7, 10, null, 200],
+  ];
+  const mba = async (marks: Row[], students = MBA_STUDENTS, template: Programme = 'MBA', change?: (wb: ExcelJS.Workbook) => void) =>
+    parseResultFile(await file(students, marks, change, template), 'HALF_UP', 'MBA');
+  const said = async (...a: Parameters<typeof mba>) => (await mba(...a)).problems.map((x) => x.message).join('\n');
+  const row = (i: number, internal: number, external: number | string | null, total: number | null, grade: string, points: number) =>
+    MBA_MARKS.map((r, n) => (n === i ? [...r.slice(0, 3), internal, external, total, grade, points, ...r.slice(8)] : r)) as Row[];
+
+  it('reads a correct MBA file; the lowest pass marks are a pass', async () => {
+    const p = await mba(MBA_MARKS);
+    expect(p.problems).toEqual([]);
+    expect(p.students[0].sgpa).toBe(7.3); // (36 + 24 + 16 + 70) / 20
+  });
+
+  it('refuses the B.Tech table or template for MBA, and the MBA one for B.Tech', async () => {
+    expect(await said(MBA_MARKS, MBA_STUDENTS, 'B.Tech')).toContain('not an MBA grade table: it passes from 40');
+    const p = await parseResultFile(await file(STUDENTS, GOOD_MARKS.slice(0, 3), undefined, 'MBA'), 'HALF_UP', 'B.Tech');
+    expect(p.problems.map((x) => x.message).join()).toContain('not a B.Tech grade table: it passes from 50');
+    const noFrom = (wb: ExcelJS.Workbook) => (wb.getWorksheet('Grades')!.getCell('D6').value = null);
+    expect(await said(MBA_MARKS, MBA_STUDENTS, 'MBA', noFrom)).toContain('every pass grade needs its From marks');
+  });
+
+  it('refuses hall ticket numbers of the other programme', async () => {
+    const other = MBA_MARKS.map((r) => ['25ZZ1A0501', ...r.slice(1)]) as Row[];
+    expect(await said(other, [['25ZZ1A0501', 'Sample', 'CSE', null]])).toContain('25ZZ1A0501 is a B.Tech number, but the programme chosen is MBA');
+    const p = await problemsOf([['25ZZ1E0001', 'Sample', 'MBA', null]], [['25ZZ1E0001', 'A1', 'One', 26, 58, 84, 'A', 9, 3, null]]);
+    expect(p.join()).toContain('25ZZ1E0001 is an MBA number, but the programme chosen is B.Tech');
+  });
+
+  it('refuses a pass below 50 in all, below 24 of 60, or below 50 of 100 in the viva', async () => {
+    expect(await said(row(1, 21, 24, 45, 'D', 6))).toContain('Total 45 gives a fail, but this row says D');
+    expect(await said(row(1, 36, 20, 56, 'D', 6))).toContain('External 20 is below 24, so it is not a pass in MBA');
+    expect(await said(row(3, 90, 45, 135, 'C', 7))).toContain('External 45 is below 50, so it is not a pass in MBA');
+    expect(await said(row(1, 20, 24, null, 'D', 6))).toContain('Total is needed for a pass in MBA');
+    // The same marks with a fail grade are right.
+    expect(await said(row(1, 36, 20, 56, 'F', 0))).toBe('');
+  });
+
+  it('the title names its own programme and no other', () => {
+    expect(titleNames('MBA I-I (R25) Regular, Dec 2026', 'MBA')).toBe(true);
+    expect(titleNames('BTECH II-II (R23), Nov 2026', 'B.Tech')).toBe(true);
+    expect(titleNames('B. Tech II-II (R23), Nov 2026', 'MBA')).toBe(false);
+    expect(titleNames('MBA and MCA I-I, Dec 2026', 'MBA')).toBe(false);
+    expect(titleNames('I-I (R25) Regular, Dec 2026', 'MBA')).toBe(false);
+  });
+
+  it('a programme whose grade table we do not have gets an empty one', async () => {
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load((await resultTemplate('MCA')) as unknown as ArrayBuffer, { ignoreNodes: ['dataValidations'] } as never);
+    expect(wb.getWorksheet('Grades')!.getCell('A2').value).toBeNull();
   });
 });

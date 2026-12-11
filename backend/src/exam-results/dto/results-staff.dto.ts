@@ -1,7 +1,6 @@
 import { Transform } from 'class-transformer';
 import {
   IsEmail,
-  IsIn,
   IsString,
   Matches,
   MaxLength,
@@ -24,10 +23,6 @@ export class AddStaffDto {
   @IsEmail({}, { message: 'Enter a correct e-mail' })
   @MaxLength(150)
   email: string;
-
-  /** RESULTS uploads and publishes; ADMIN only manages these accounts. */
-  @IsIn(['RESULTS', 'ADMIN'])
-  work: 'RESULTS' | 'ADMIN';
 }
 
 export class ChangePasswordDto {

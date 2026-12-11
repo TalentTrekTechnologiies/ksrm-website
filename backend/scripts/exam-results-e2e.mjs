@@ -59,9 +59,9 @@ const form = (file, extra = {}) => {
 await db.resultExam.deleteMany();
 const up = await admin('uploader@example.test', true), pub = await admin('publisher@example.test', true), other = await admin('other@example.test', false);
 ok('logins', up && pub && other);
-ok('no login: template refused', (await call('GET', '/exam-results/admin/template')).status === 401);
-ok('no role: template refused', (await call('GET', '/exam-results/admin/template', { token: other })).status === 403);
-const template = (await call('GET', '/exam-results/admin/template', { token: up })).body;
+ok('no login: template refused', (await call('GET', '/exam-results/admin/template?programme=B.Tech')).status === 401);
+ok('no role: template refused', (await call('GET', '/exam-results/admin/template?programme=B.Tech', { token: other })).status === 403);
+const template = (await call('GET', '/exam-results/admin/template?programme=B.Tech', { token: up })).body;
 ok('template downloads', template.length > 5000);
 
 const N = 1000;
@@ -77,20 +77,26 @@ const exam = r.body.exam;
 r = await call('POST', '/exam-results/admin', { token: up, form: form(good.file, { title: ' b.tech II-II  (R23) Regular, TEST ' }) });
 ok('the same title twice is refused', r.status === 409 && /already saved as a draft/.test(r.body.message) && (await db.resultExam.count()) === 1, r.body);
 const small = (await workbook(template, 5)).file;
-const twice = await Promise.all([1, 2].map(() => call('POST', '/exam-results/admin', { token: up, form: form(small, { title: 'Double click, TEST' }) })));
+const twice = await Promise.all([1, 2].map(() => call('POST', '/exam-results/admin', { token: up, form: form(small, { title: 'B.Tech double click, TEST' }) })));
 ok('a double click saves one draft', twice.map((x) => x.status).sort().join() === '200,409', twice.map((x) => x.status));
-const extra = await db.resultExam.findFirstOrThrow({ where: { title: 'Double click, TEST' } });
+ok('MBA and B.Tech are kept apart', (await Promise.all([
+  { programme: 'MBA' }, // the title says B.Tech
+  { programme: 'mba', title: 'MBA I-I, TEST' },
+  { title: 'I-I without the programme, TEST' },
+].map((x) => call('POST', '/exam-results/admin', { token: up, form: form(small, x) })))).every((x) => x.status === 400));
+r = await call('POST', '/exam-results/admin', { token: up, form: form(small, { programme: 'MBA', title: 'MBA I-I, TEST' }) });
+ok('a B.Tech file is not saved as MBA', r.body.saved === false && /not an MBA grade table/.test(JSON.stringify(r.body.report.problems)) && /is a B.Tech number/.test(JSON.stringify(r.body.report.problems)), r.body);
+const extra = await db.resultExam.findFirstOrThrow({ where: { title: 'B.Tech double click, TEST' } });
 ok('a draft cannot take the title of another', (await call('POST', `/exam-results/admin/${extra.id}/replace?version=${extra.version}`, { token: up, form: form(small) })).status === 409);
 ok('an unpublished draft can be deleted', (await call('DELETE', `/exam-results/admin/${extra.id}?version=${extra.version}`, { token: up })).status === 200);
 ok('draft is not public', (await call('GET', '/exam-results')).body.length === 0);
 ok('draft lookup refused', (await call('POST', `/exam-results/${exam.id}/lookup`, { json: { htNo: ht(1) } })).status === 404);
 const sample = (await call('GET', `/exam-results/admin/${exam.id}/sample`, { token: pub })).body;
 ok('sample to compare', sample.length >= 3, sample);
-ok('uploader cannot publish', (await call('POST', `/exam-results/admin/${exam.id}/publish`, { token: up, json: { version: exam.version, checkedHtNos: sample } })).status === 403);
 ok('publish needs 3 real students', (await call('POST', `/exam-results/admin/${exam.id}/publish`, { token: pub, json: { version: exam.version, checkedHtNos: [ht(1), ht(2), '23ZZ1A9999'] } })).status === 400);
 ok('no role cannot publish', (await call('POST', `/exam-results/admin/${exam.id}/publish`, { token: other, json: { version: exam.version, checkedHtNos: sample } })).status === 403);
-const two = await Promise.all([1, 2].map(() => call('POST', `/exam-results/admin/${exam.id}/publish`, { token: pub, json: { version: exam.version, checkedHtNos: sample } })));
-ok('double click publishes once', two.map((x) => x.status).sort().join() === '200,409', two.map((x) => x.status));
+const two = await Promise.all([1, 2].map(() => call('POST', `/exam-results/admin/${exam.id}/publish`, { token: up, json: { version: exam.version, checkedHtNos: sample } })));
+ok('the uploader publishes, and a double click publishes once', two.map((x) => x.status).sort().join() === '200,409', two.map((x) => x.status));
 const list = (await call('GET', '/exam-results')).body;
 ok('public list has no names of staff', list.length === 1 && !JSON.stringify(list).match(/uploader|publisher|sha/i), list);
 
@@ -116,14 +122,10 @@ r = await call('POST', `/exam-results/admin/${exam.id}/withdraw`, { token: pub, 
 ok('withdrawn disappears at once', r.status === 200 && (await call('GET', '/exam-results')).body.length === 0 && (await look(ht(1))).status === 404);
 r = await call('POST', `/exam-results/admin/${exam.id}/replace?version=${r.body.version}`, { token: pub, form: form(good.file, { showMarks: 'false', sgpaRounding: 'NONE' }) });
 ok('corrected file after withdrawing', r.body.saved === true && r.body.exam.status === 'DRAFT', r.body);
-ok('now the new uploader cannot publish', (await call('POST', `/exam-results/admin/${exam.id}/publish`, { token: pub, json: { version: r.body.exam.version, checkedHtNos: sample } })).status === 403);
 r = await call('POST', `/exam-results/admin/${exam.id}/publish`, { token: up, json: { version: r.body.exam.version, checkedHtNos: sample } });
 const g = await look(ht(1));
 ok('supplementary: no SGPA', g.body.sgpa === null, g.body.sgpa);
 ok('grades only when marks are hidden', r.status === 200 && g.body.subjects.every((s) => s.total === null && s.internal === null && s.external === null && s.grade), g.body);
-let refused = false;
-try { await db.$executeRawUnsafe('UPDATE "ResultExam" SET "publishedById" = "uploadedById"'); } catch { refused = true; }
-ok('the database refuses one person doing both', refused);
 const logs = await db.auditLog.findMany({ where: { module: 'exam_results' } });
 ok('audit: every step, no marks', ['CREATE', 'PUBLISH', 'UNPUBLISH', 'REPLACE'].every((x) => logs.some((l) => l.action === x)) && !logs.some((l) => /subjects|sgpa/i.test(l.details ?? '')));
 
@@ -132,16 +134,15 @@ const login = (email, password) => call('POST', '/auth/login', { json: { email, 
 await db.admin.deleteMany({ where: { email: { in: ['head@example.test', 'new.person@example.test', 'boss@example.test'] } } });
 await admin('head@example.test', false);
 const head = await db.admin.findUniqueOrThrow({ where: { email: 'head@example.test' } });
-await db.adminRole.create({ data: { adminId: head.id, roleId: (await db.role.findUniqueOrThrow({ where: { name: 'Exam Results Admin' } })).id } });
+await db.adminRole.create({ data: { adminId: head.id, roleId: (await db.role.findUniqueOrThrow({ where: { name: 'Exam Results' } })).id } });
 const ht1 = (await login(head.email, 'Test-Only-Pass-123')).body.accessToken;
-ok('staff list: not for the uploader, not without sign-in', (await call('GET', '/exam-results/staff', { token: up })).status === 403 && (await call('GET', '/exam-results/staff')).status === 401);
-ok('the administrator cannot upload', (await call('GET', '/exam-results/admin/template', { token: ht1 })).status === 403);
-const person = { name: 'New Person', email: ' New.Person@example.test ', work: 'RESULTS' };
+ok('staff list: not without the role or sign-in', (await call('GET', '/exam-results/staff', { token: other })).status === 403 && (await call('GET', '/exam-results/staff')).status === 401);
+ok('one role: whoever manages staff also uploads', (await call('GET', '/exam-results/admin/template?programme=MBA', { token: ht1 })).status === 200);
+const person = { name: 'New Person', email: ' New.Person@example.test ' };
 r = await call('POST', '/exam-results/staff', { token: ht1, json: person });
 const temp = r.body.password, np = r.body.staff;
 ok('account made, temporary password in this answer only', r.status === 200 && /^.{5}-.{4}-.{5}$/.test(temp) && np.email === 'new.person@example.test' && r.headers.get('cache-control') === 'no-store', r.status);
 ok('the same e-mail twice is refused', (await call('POST', '/exam-results/staff', { token: ht1, json: person })).status === 409);
-ok('a made-up role is refused', (await call('POST', '/exam-results/staff', { token: ht1, json: { ...person, email: 'x@example.test', work: 'SUPER' } })).status === 400);
 const list2 = await call('GET', '/exam-results/staff', { token: ht1 });
 ok('staff list has no passwords', list2.body.some((x) => x.id === np.id) && !/\$2b\$|"password"/.test(JSON.stringify(list2.body)));
 r = await login(np.email, temp);
@@ -157,7 +158,7 @@ const act = (id, what) => call('POST', `/exam-results/staff/${id}/${what}`, { to
 ok('access removed at once', (await act(np.id, 'remove-access')).status === 200 && (await call('GET', '/exam-results/admin', { token: mine })).status === 401 && (await login(np.email, 'Good-Pass-4321')).status === 401);
 ok('access given back', (await act(np.id, 'give-access')).status === 200 && !!(await login(np.email, 'Good-Pass-4321')).body.accessToken);
 ok('a reset ends the sign-in', (await act(np.id, 'reset-password')).body.password !== temp && (await call('GET', '/exam-results/admin', { token: mine })).status === 401);
-ok('the administrator cannot remove or reset themselves', (await act(head.id, 'remove-access')).status === 400 && (await act(head.id, 'reset-password')).status === 400);
+ok('nobody removes or resets themselves', (await act(head.id, 'remove-access')).status === 400 && (await act(head.id, 'reset-password')).status === 400);
 const boss = await db.admin.create({ data: { email: 'boss@example.test', name: 'Boss', password: 'x', isSuperAdmin: true, permissions: [] } });
 const norole = await db.admin.findUniqueOrThrow({ where: { email: 'other@example.test' } });
 ok('accounts outside results cannot be reached', (await act(boss.id, 'reset-password')).status === 404 && (await act(norole.id, 'reset-password')).status === 404);

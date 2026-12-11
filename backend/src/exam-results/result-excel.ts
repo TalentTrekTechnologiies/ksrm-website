@@ -4,6 +4,9 @@ import {
   gradeForMarks,
   GradeRow,
   HT_NO,
+  mbaPassProblem,
+  Programme,
+  programmeOf,
   SgpaRule,
   sameTwoDecimals,
   StudentResult,
@@ -48,8 +51,10 @@ export const GRADE_COLUMNS = ['Grade', 'Grade points', 'Pass', 'From marks'];
 /** Typed as the grade of a MOOC whose certificate has not come yet. */
 const AWAITED = 'AWAITED';
 
+type TemplateGrade = [string, number, string, number | null];
+
 /** R23 UG. Edited in the file itself for another regulation. */
-const R23_GRADES: [string, number, string, number | null][] = [
+const R23_GRADES: TemplateGrade[] = [
   ['S', 10, 'Yes', 90],
   ['A', 9, 'Yes', 80],
   ['B', 8, 'Yes', 70],
@@ -60,6 +65,17 @@ const R23_GRADES: [string, number, string, number | null][] = [
   ['Ab', 0, 'No', null],
   ['Satisfactory', 0, 'Yes', null],
   ['Unsatisfactory', 0, 'No', null],
+];
+
+/** R25 MBA: no grade E, everything below 50 is a fail. */
+const MBA_GRADES: TemplateGrade[] = [
+  ['S', 10, 'Yes', 90],
+  ['A', 9, 'Yes', 80],
+  ['B', 8, 'Yes', 70],
+  ['C', 7, 'Yes', 60],
+  ['D', 6, 'Yes', 50],
+  ['F', 0, 'No', null],
+  ['Ab', 0, 'No', null],
 ];
 
 export interface Problem {
@@ -193,6 +209,7 @@ function sheetWith(
 export async function parseResultFile(
   file: Buffer,
   sgpaRule: SgpaRule,
+  programme: Programme,
 ): Promise<ParsedFile> {
   const problems = new Problems();
   const done = (
@@ -253,8 +270,17 @@ export async function parseResultFile(
     if (grades.has(grade.toUpperCase())) fail(`Grade ${grade} is entered twice.`);
     grades.set(grade.toUpperCase(), { grade, points, pass, from: from ?? null });
   }
-  if (grades.size === 0) problems.add('Grades', 2, 'The grade table is empty.');
+  if (grades.size === 0) problems.add('Grades', 2, 'The grade table is empty. Type the one of the regulation book.');
   const gradeList = [...grades.values()];
+  // Another programme's table would quietly turn fails into passes.
+  const lowest = Math.min(...gradeList.filter((g) => g.pass && g.from !== null).map((g) => g.from!));
+  if (programme === 'MBA' && gradeList.length > 0) {
+    if (lowest < 50) problems.add('Grades', 1, `This is not an MBA grade table: it passes from ${lowest}, and MBA passes from 50. Use the MBA template.`);
+    if (gradeList.some((g) => g.pass && g.points > 0 && g.from === null)) problems.add('Grades', 1, 'For MBA, every pass grade needs its From marks.');
+  }
+  if (programme === 'B.Tech' && lowest !== Infinity && lowest >= 50) {
+    problems.add('Grades', 1, `This is not a B.Tech grade table: it passes from ${lowest}, and B.Tech passes from 40. Use the B.Tech template.`);
+  }
   const checkMarks = gradeList.some((g) => g.pass && g.from !== null);
 
   // ---- Students ----------------------------------------------------------
@@ -278,6 +304,8 @@ export async function parseResultFile(
       continue;
     }
     if (!HT_NO.test(htNo)) continue;
+    const really = programmeOf(htNo);
+    if (really && really !== programme) fail(`${htNo} is ${really === 'MBA' ? 'an' : 'a'} ${really} number, but the programme chosen is ${programme}.`);
     students.set(htNo, {
       row: r,
       htNo,
@@ -384,6 +412,10 @@ export async function parseResultFile(
         fail(`Total ${total}${max === 100 ? '' : ` of ${max}`} gives ${expected ? `grade ${expected.grade}` : 'a fail'}, but this row says ${grade.grade}.`);
       }
     }
+    if (programme === 'MBA' && grade.pass) {
+      const notPassed = mbaPassProblem({ internal, external, total }, max);
+      if (notPassed) fail(notPassed);
+    }
     const facts = subjectFacts.get(code);
     if (!facts) {
       subjectFacts.set(code, { title, credits, max, row: r });
@@ -456,7 +488,13 @@ function addList(ws: ExcelJS.Worksheet, range: string, rule: ExcelJS.DataValidat
   ).dataValidations.add(range, rule);
 }
 
-export async function resultTemplate(): Promise<Buffer> {
+export async function resultTemplate(programme: Programme): Promise<Buffer> {
+  const mba = programme === 'MBA';
+  const [table, filled] = mba
+    ? [MBA_GRADES, 'the R25 MBA table is filled in']
+    : programme === 'B.Tech'
+      ? [R23_GRADES, 'R23 is filled in']
+      : [[], 'type it from the regulation book'];
   const wb = new ExcelJS.Workbook();
   const bold = { bold: true, color: { argb: 'FFFFFFFF' } };
   const head: ExcelJS.Fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF2B3490' } };
@@ -473,19 +511,29 @@ export async function resultTemplate(): Promise<Buffer> {
   const help = wb.addWorksheet('How to fill');
   help.getColumn(1).width = 120;
   [
-    'K.S.R.M. College of Engineering - semester results',
+    `K.S.R.M. College of Engineering - semester results, ${programme}`,
     '',
-    'Fill three sheets: Students (one row per student), Marks (one row per student per subject) and Grades (the regulation\'s grade table; R23 is filled in).',
+    `Fill three sheets: Students (one row per student), Marks (one row per student per subject) and Grades (the regulation's grade table; ${filled}).`,
     'Do not change row 1 of any sheet. Paste values only: cells with formulas are refused.',
     'SGPA is not typed. It is worked out from the credits and grade points of every subject; a failed subject counts with 0 points, a subject with 0 credits does not count.',
     'Students > Withheld: Yes to show "withheld" instead of the marks.',
     'Marks > External: a number, AB for absent, MP for malpractice, or blank when there is no external exam.',
     'Marks > Total: must be Internal + External. Grade points must match the Grades sheet. Credits: 0 for a non-credit subject.',
     'Marks > MOOC: Yes for a SWAYAM/NPTEL subject. Leave Internal and External blank; Total is the certificate marks out of 100. Certificate not received yet: type Awaited as the grade and leave Total blank; no SGPA is shown for that student until then.',
-    'Marks > Max marks: leave blank for 100. Type 50 for a summer or industry internship, 200 for the project work.',
+    mba
+      ? 'Marks > Max marks: leave blank for 100. Type 200 for the project work.'
+      : 'Marks > Max marks: leave blank for 100. Type 50 for a summer or industry internship, 200 for the project work.',
     'Grades > From marks: the lowest percentage for each pass grade. Each grade is checked against its marks: 45 of 50 is 90.',
-    'Example, Students:  23XX1A0501 | Sample Student | CSE | No',
-    'Example, Marks:  23XX1A0501 | 23A05401 | Operating Systems | 26 | 58 | 84 | A | 9 | 3 | No | (blank)',
+    ...(mba
+      ? [
+          'MBA pass: at least 50 in all and at least 24 of 60 in the end exam; in the project work 100 of 200, with at least 50 of 100 in the viva. A subject below that must have a fail grade, or the file is refused.',
+          'Example, Students:  25XX1E0001 | Sample Student | MBA | No',
+          'Example, Marks:  25XX1E0001 | 251E00101 | Management and Organisational Behaviour | 30 | 54 | 84 | A | 9 | 4 | No | (blank)',
+        ]
+      : [
+          'Example, Students:  23XX1A0501 | Sample Student | CSE | No',
+          'Example, Marks:  23XX1A0501 | 23A05401 | Operating Systems | 26 | 58 | 84 | A | 9 | 3 | No | (blank)',
+        ]),
   ].forEach((line, i) => {
     const row = help.addRow([line]);
     if (i === 0) row.font = { bold: true, size: 14 };
@@ -496,7 +544,7 @@ export async function resultTemplate(): Promise<Buffer> {
   marks.getColumn(1).numFmt = '@';
   marks.getColumn(2).numFmt = '@';
   const grades = sheet('Grades', GRADE_COLUMNS, [16, 14, 10, 13]);
-  R23_GRADES.forEach((g) => grades.addRow(g));
+  table.forEach((g) => grades.addRow(g));
   // Yes/No lists. MOOC is per student and subject: one student may do a subject
   // through MOOCs while another writes the exam.
   const yesNoList: ExcelJS.DataValidation = {
