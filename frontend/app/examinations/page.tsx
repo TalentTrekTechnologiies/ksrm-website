@@ -19,7 +19,7 @@ const quickLinks = [
   { icon: "📊", label: "Exam Results", href: "https://www.jemexam.com/ksrmresult/results_notifications.php", external: true },
   { icon: "💳", label: "SBI Challan Form", href: mediaFile(204), external: true},
   { icon: "📞", label: "Contact Exam Cell", href: "#contact" },
-  { icon: "📘", label: "Syllabus", href: "/academics/syllabus" },
+  { icon: "📘", label: "Regulations and Syllabi", href: "/academics/syllabus" },
 ];
 
 // Which documents each block lists lives in lib/exam-page-blocks.ts, shared

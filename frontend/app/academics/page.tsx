@@ -17,8 +17,7 @@ export const metadata: Metadata = pageMetadata({
  */
 const LINKS = [
   { label: "Courses & Intake", href: "/academics/courses-intake", blurb: "Programmes offered and sanctioned intake." },
-  { label: "Syllabus", href: "/academics/syllabus", blurb: "Regulation-wise syllabus for every programme." },
-  { label: "Regulations", href: "/academics/regulations", blurb: "Academic regulations and examination rules." },
+  { label: "Regulations and Syllabi", href: "/academics/syllabus", blurb: "Regulations and the regulation-wise syllabus of every programme." },
   { label: "Academic Calendar", href: "/academics/academic-calendar", blurb: "Term dates, examinations and holidays." },
   { label: "Fee Structure", href: "/academics/fee-structure", blurb: "Programme-wise tuition and admission fees." },
   // Faculty deliberately absent: it duplicated the CMS-driven faculty already
