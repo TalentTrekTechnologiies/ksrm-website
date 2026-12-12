@@ -113,8 +113,7 @@ const navItems: NavItem[] = [
       // academic administration, not a programme list.
       { label: "Courses & Intake", href: "/academics/courses-intake" },
       { label: "Academic Calendar", href: "/academics/academic-calendar" },
-      { label: "Syllabus", href: "/academics/syllabus" },
-      { label: "Regulations", href: "/academics/regulations" },
+      { label: "Regulations and Syllabi", href: "/academics/syllabus" },
       { label: "Service Rules", href: "/academics/service-rules" },
     ],
   },

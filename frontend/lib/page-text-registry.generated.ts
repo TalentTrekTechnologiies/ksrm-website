@@ -6621,7 +6621,7 @@ export const GENERATED_PAGE_TEXT: Record<string, PageTextPage> = {
             id: "syllabus",
             label: "Syllabus",
             kind: "line",
-            default: "Syllabus",
+            default: "Regulations and Syllabi",
           },
           {
             id: "regulation-wise-syllabus-for-all",
