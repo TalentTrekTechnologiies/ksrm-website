@@ -7,34 +7,19 @@ import { getDownloadsPublic, Download } from "@/lib/downloads-api";
 import {
   getDepartmentProgrammesPublic,
   DepartmentProgramme,
-  ProgrammeLevel,
 } from "@/lib/department-programmes-api";
+import {
+  getSyllabusProgrammesPublic,
+  SyllabusProgramme,
+  FALLBACK_SYLLABUS_PROGRAMMES,
+} from "@/lib/syllabus-api";
 import { useLiveData } from "@/lib/use-live-data";
 import { resolveFileUrl } from "@/lib/api-base";
-
-// Each regulation carries the code that appears in its syllabus filenames, so
-// a card can find the PDFs uploaded for it. Without this the cards were purely
-// decorative: every "Download PDF" button was href="#" and downloaded nothing.
-const btechRegs = [
-  // R26 applies to the batch admitted in AY 2026-27, so it leads the list.
-  // R23 stays here rather than being retired: the three senior years are still
-  // studying under it.
-  { code: "R26", name: "R26 (AY 2026-27 intake)" },
-  { code: "R23", name: "R23" },
-  { code: "R20", name: "R20" },
-  { code: "R18", name: "R18" },
-  { code: "R15", name: "R15 (Archive)" },
-];
-
-const mtechRegs = [
-  { code: "R22", name: "R22 (Current)" },
-  { code: "R18PG", name: "R18PG" },
-];
-
-const mbaRegs = [
-  { code: "R25", name: "R25 (Current)" },
-  { code: "R19", name: "R19 (Archive)" },
-];
+import {
+  containsWord,
+  docMatchesBranch,
+  docMatchesReg,
+} from "@/lib/syllabus-matching";
 
 function DownloadIcon() {
   return (
@@ -63,49 +48,6 @@ function ChevronRight() {
 }
 
 /**
- * The branches a programme is offered in, from Admin -> Academics.
- *
- * Not a hardcoded list: the college adds and retires specialisations, and a
- * syllabus page that has to be redeployed to show a new branch is a syllabus
- * page that will be wrong. The names come from the same programme rows that
- * drive Courses & Intake, so the two pages can never disagree.
- *
- * The short form is what appears in a filename - the college names these
- * "Computer Science and Engineering(R23)" - so it is what a document is
- * matched on.
- */
-function branchAliases(name: string): string[] {
-  // MBA has no specialisation text after the prefix - stripping it left
-  // nothing to match a document against, so no MBA syllabus could ever be
-  // found regardless of what was uploaded. Fall back to the full name.
-  const stripped = name.replace(/^(B\.?Tech|M\.?Tech|MBA)\s*-?\s*/i, "").trim();
-  const n = stripped || name.trim();
-  const aliases = [n];
-  const known: Record<string, string[]> = {
-    "Computer Science & Engineering": ["Computer Science and Engineering", "CSE"],
-    "Electronics & Communication Engineering": ["Electronics and Communication Engineering", "ECE"],
-    "Electrical & Electronics Engineering": ["Electrical and Electronics Engineering", "EEE"],
-    "Mechanical Engineering": ["Mechanical", "ME"],
-    "Civil Engineering": ["Civil", "CE"],
-    "CSE (AIML)": ["AIML", "AI & ML", "Artificial Intelligence and Machine Learning"],
-    "CSE (Data Science)": ["Data Science", "AIDS"],
-    "AIML": ["Artificial Intelligence and Machine Learning", "AI & ML"],
-    "AIDS": ["Artificial Intelligence and Data Science", "Data Science"],
-    "Power Systems": ["PS", "Power System"],
-    "VLSI & Embedded Systems": ["VLSI", "Embedded Systems"],
-    "Structural Engineering": ["Structural"],
-    "Geotechnical Engineering": ["Geotechnical", "GE"],
-  };
-  return [...aliases, ...(known[n] ?? [])];
-}
-
-/** Does this document belong to this branch? Matched on the filename wording. */
-function docMatchesBranch(title: string, name: string): boolean {
-  const t = title.toLowerCase();
-  return branchAliases(name).some((a) => a.length > 1 && t.includes(a.toLowerCase()));
-}
-
-/**
  * One branch, with its syllabus for each regulation.
  *
  * The page used to list regulations only, each card naming its branches in a
@@ -116,43 +58,45 @@ function docMatchesBranch(title: string, name: string): boolean {
  */
 const BRANCH_CARD_MAX_VISIBLE = 4;
 
-function BranchPanel({
-  branch,
-  regs,
-  docs,
-}: {
-  branch: string;
-  regs: { code: string; name: string }[];
-  docs: Download[];
-}) {
+type Reg = { id: number; code: string; name: string };
+
+/**
+ * The documents for one branch under one regulation.
+ *
+ * Two ways a document gets here. The Syllabus screen now records the branch
+ * and the regulation on the document itself, which is exact. Everything
+ * uploaded before that screen existed - around seventy files - carries
+ * neither, and is still matched on the words in its title, which is how the
+ * page has always worked. The explicit fields win wherever they are set, so a
+ * file the college files by hand cannot be overruled by its own name.
+ */
+function docsForBranch(
+  docs: Download[],
+  reg: Reg,
+  branch: string | null,
+  /** For a branch-less course, the word its old documents are named after,
+   *  e.g. "BCA". Without it every legacy file under the same regulation code
+   *  matched, so BCA listed the CSE and ECE PDFs too. */
+  matchWord?: string,
+): Download[] {
+  return docs.filter((d) => {
+    if (d.syllabusRegulationId != null) {
+      if (d.syllabusRegulationId !== reg.id) return false;
+      // A branch-less course files its documents with no branch at all.
+      if (branch === null) return !d.syllabusBranch;
+      return d.syllabusBranch === branch;
+    }
+    if (!docMatchesReg(d.title, reg.code)) return false;
+    if (branch !== null) return docMatchesBranch(d.title, branch);
+    return matchWord ? containsWord(d.title, matchWord) : false;
+  });
+}
+
+/** One branch, showing the syllabus published for the selected regulation. */
+function BranchCard({ label, items }: { label: string; items: Download[] }) {
   const [expanded, setExpanded] = useState(false);
-  const mine = docs.filter((d) => docMatchesBranch(d.title, branch));
-  const label = branch.replace(/^(B\.?Tech|M\.?Tech|MBA)\s*-?\s*/i, "").trim();
-
-  // Every card the same height regardless of how many files a branch has -
-  // flatten regulation-then-other into one ordered list, cap it, and let
-  // "View more" reveal the rest rather than the card growing to fit
-  // whatever's uploaded (a branch with 20 files made its row's neighbours
-  // tower over branches with 2).
-  const groups: { label: string; items: Download[] }[] = [];
-  for (const r of regs) {
-    const forReg = mine.filter((d) => new RegExp(`\\b${r.code}\\b`, "i").test(d.title));
-    if (forReg.length > 0) groups.push({ label: r.name, items: forReg });
-  }
-  const unmatched = mine.filter((d) => !regs.some((r) => new RegExp(`\\b${r.code}\\b`, "i").test(d.title)));
-  if (unmatched.length > 0) groups.push({ label: "Other", items: unmatched });
-
-  const total = groups.reduce((n, g) => n + g.items.length, 0);
-  let remaining = expanded ? Infinity : BRANCH_CARD_MAX_VISIBLE;
-  const visibleGroups = groups
-    .map((g) => {
-      if (remaining <= 0) return null;
-      const items = g.items.slice(0, remaining);
-      remaining -= items.length;
-      return { ...g, items };
-    })
-    .filter((g): g is { label: string; items: Download[] } => g !== null);
-  const hiddenCount = total - visibleGroups.reduce((n, g) => n + g.items.length, 0);
+  const visible = expanded ? items : items.slice(0, BRANCH_CARD_MAX_VISIBLE);
+  const hidden = items.length - visible.length;
 
   return (
     <div className="syl-branch-card">
@@ -160,36 +104,26 @@ function BranchPanel({
         {label}
       </h4>
 
-      {mine.length === 0 ? (
+      {items.length === 0 ? (
         <div className="syl-empty-state">
           <DownloadIcon />
           Syllabus not published yet.
         </div>
       ) : (
-        <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-          {visibleGroups.map((g) => (
-            <div key={g.label}>
-              <p style={{ fontSize: 11.5, fontWeight: 700, letterSpacing: ".5px", textTransform: "uppercase", color: "#999", margin: "0 0 6px" }}>
-                {g.label}
-              </p>
-              <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-                {g.items.map((d) => (
-                  <a key={d.id} href={resolveFileUrl(d.fileUrl)} className="syl-download-btn" target="_blank" rel="noopener noreferrer">
-                    <span className="syl-doc-icon"><DownloadIcon /></span>
-                    <span className="syl-doc-title">{d.title}</span>
-                    <span className="syl-doc-arrow"><ChevronRight /></span>
-                  </a>
-                ))}
-              </div>
-            </div>
+        <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+          {visible.map((d) => (
+            <a key={d.id} href={resolveFileUrl(d.fileUrl)} className="syl-download-btn" target="_blank" rel="noopener noreferrer">
+              <span className="syl-doc-icon"><DownloadIcon /></span>
+              <span className="syl-doc-title">{d.title}</span>
+              <span className="syl-doc-arrow"><ChevronRight /></span>
+            </a>
           ))}
-
-          {hiddenCount > 0 && (
+          {hidden > 0 && (
             <button type="button" className="syl-view-more" onClick={() => setExpanded(true)}>
-              View {hiddenCount} more ↓
+              View {hidden} more ↓
             </button>
           )}
-          {expanded && total > BRANCH_CARD_MAX_VISIBLE && (
+          {expanded && items.length > BRANCH_CARD_MAX_VISIBLE && (
             <button type="button" className="syl-view-more" onClick={() => setExpanded(false)}>
               Show less
             </button>
@@ -200,20 +134,55 @@ function BranchPanel({
   );
 }
 
+/**
+ * A programme: its regulations along the top, the branches of the chosen one
+ * below.
+ *
+ * It used to be the other way round - every branch listed at once, each card
+ * carrying all of its regulations stacked inside. A student knows which
+ * regulation they are under before they know anything else, and with five
+ * regulations across nine branches that layout showed forty-five groups at
+ * once. Regulation first, then branch, is the order the question is actually
+ * asked in.
+ */
 function ProgrammeAccordion({
   title,
+  matchWord,
+  description,
   branches,
   regs,
   docs,
   defaultOpen,
 }: {
   title: string;
-  branches: string[];
-  regs: { code: string; name: string }[];
+  /** For a branch-less course, the word its legacy documents are named after. */
+  matchWord?: string;
+  description?: string | null;
+  /** Null when the programme lists no branches - one card carries the whole
+   *  course, which is what BCA needs. An empty array is the other case:
+   *  branches were asked for and none are set up yet. */
+  branches: string[] | null;
+  regs: Reg[];
   docs: Download[];
   defaultOpen?: boolean;
 }) {
   const [open, setOpen] = useState(!!defaultOpen);
+  const [activeCode, setActiveCode] = useState<string | null>(regs[0]?.code ?? null);
+  const active = regs.find((r) => r.code === activeCode) ?? regs[0] ?? null;
+
+  const cards =
+    branches === null
+      ? [{ label: title, items: active ? docsForBranch(docs, active, null, matchWord) : [] }]
+      : branches.map((b) => ({
+          label: b.replace(/^(B\.?Tech|M\.?Tech|MBA)\s*-?\s*/i, "").trim() || b,
+          items: active ? docsForBranch(docs, active, b) : [],
+        }));
+
+  const countFor = (reg: Reg) =>
+    branches === null
+      ? docsForBranch(docs, reg, null, matchWord).length
+      : branches.reduce((n, b) => n + docsForBranch(docs, reg, b).length, 0);
+
   return (
     <div className={`syl-accordion-item ${open ? "expanded" : ""}`}>
       <button className="syl-accordion-header" onClick={() => setOpen(!open)}>
@@ -221,16 +190,44 @@ function ProgrammeAccordion({
         <div className="syl-chevron"><ChevronDown /></div>
       </button>
       <div className="syl-accordion-content">
-        {branches.length === 0 ? (
+        {description && (
+          <p style={{ fontSize: 13.5, color: "#666", margin: "16px 0 0", lineHeight: 1.6 }}>{description}</p>
+        )}
+
+        {regs.length === 0 ? (
           <p style={{ fontSize: 13, color: "#888", fontStyle: "italic", marginTop: 16 }}>
-            Branches will appear here once they are added in Admin &rarr; Academics.
+            No regulations added yet.
           </p>
         ) : (
-          <div className="syl-branch-grid" style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))", gap: 16, marginTop: 16 }}>
-            {branches.map((b) => (
-              <BranchPanel key={b} branch={b} regs={regs} docs={docs} />
-            ))}
-          </div>
+          <>
+            <div className="syl-regs" role="tablist" aria-label={`${title} regulations`}>
+              {regs.map((r) => (
+                <button
+                  key={r.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active?.code === r.code}
+                  className={`syl-reg-btn${active?.code === r.code ? " active" : ""}`}
+                  onClick={() => setActiveCode(r.code)}
+                >
+                  {r.name}
+                  <span className="syl-reg-count">{countFor(r)}</span>
+                </button>
+              ))}
+            </div>
+
+            {branches !== null && branches.length === 0 ? (
+              <p style={{ fontSize: 13, color: "#888", fontStyle: "italic", marginTop: 16 }}>
+                Branches will appear here once they are added in Admin &rarr; Academics.
+              </p>
+            ) : (
+              <div className="syl-branch-grid" style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))", gap: 16, marginTop: 16 }}>
+                {cards.map((c) => (
+                  <BranchCard key={c.label} label={c.label} items={c.items} />
+                ))}
+              </div>
+            )}
+          </>
         )}
       </div>
     </div>
@@ -251,20 +248,49 @@ export default function SyllabusPage() {
     () => getDepartmentProgrammesPublic().catch(() => [] as DepartmentProgramme[]),
     [],
   );
-  const named = (level: ProgrammeLevel, match: RegExp) =>
-    [
+  // The headings themselves, and the regulations under each, are now content:
+  // the college renames "B.Tech (UG)", retires R15 and adds BCA without a
+  // deploy. Until the CMS has rows the page falls back to the three headings
+  // it has always shown, so nothing changes until someone fills it in.
+  const cmsProgrammes = useLiveData<SyllabusProgramme[]>(
+    () => getSyllabusProgrammesPublic().catch(() => [] as SyllabusProgramme[]),
+    [],
+  );
+  const groups =
+    cmsProgrammes && cmsProgrammes.length > 0
+      ? cmsProgrammes
+      : FALLBACK_SYLLABUS_PROGRAMMES;
+
+  /**
+   * The branches listed under a heading.
+   *
+   * Null when the programme names no level: that is a course with no
+   * specialisations - BCA and Diploma have one syllabus, not one per branch -
+   * and its card takes the documents directly.
+   */
+  const branchesFor = (group: SyllabusProgramme): string[] | null => {
+    if (!group.level) return null;
+    const needle = group.nameContains?.trim().toLowerCase();
+    return [
       ...new Set(
         (programmes ?? [])
-          .filter((p) => p.level === level && p.isActive !== false && match.test(p.name))
+          .filter(
+            (p) =>
+              p.level === group.level &&
+              p.isActive !== false &&
+              (!needle || p.name.toLowerCase().includes(needle)),
+          )
           .map((p) => p.name),
       ),
     ].sort();
+  };
 
-  const btechBranches = named("UG", /./);
-  // MBA is a PG programme but has its own regulations and no specialisations,
-  // so it is listed separately rather than as an M.Tech branch.
-  const mtechBranches = named("PG", /tech/i);
-  const mbaBranches = named("PG", /mba/i);
+  // The id travels with the code: a document filed from the Syllabus screen
+  // points at the regulation row, and only the code is in an old title.
+  const regsFor = (group: SyllabusProgramme): Reg[] =>
+    group.regulations
+      .filter((r) => r.isActive !== false && !r.deletedAt)
+      .map((r) => ({ id: r.id, code: r.code, name: r.label?.trim() || r.code }));
 
   return (
     <>
@@ -347,6 +373,24 @@ export default function SyllabusPage() {
         .syl-doc-arrow { color: #D4A500; flex-shrink: 0; opacity: 0; transform: translateX(-3px); transition: all 0.15s; }
         .syl-download-btn:hover .syl-doc-arrow { opacity: 1; transform: translateX(0); }
 
+        /* Regulations first: the row of them a student picks from before any
+           branch is shown. */
+        .syl-regs { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 18px; }
+        .syl-reg-btn {
+          display: inline-flex; align-items: center; gap: 8px;
+          background: #fff; border: 1.5px solid #e2e5f0; color: #2B3490;
+          font-family: 'Rajdhani', sans-serif; font-weight: 700; font-size: 14.5px;
+          padding: 9px 16px; border-radius: 24px; cursor: pointer;
+          transition: background .15s, border-color .15s, color .15s;
+        }
+        .syl-reg-btn:hover { border-color: #2B3490; }
+        .syl-reg-btn.active { background: #2B3490; border-color: #2B3490; color: #FFE619; }
+        .syl-reg-count {
+          background: #eef1f8; color: #5b6a91; border-radius: 999px;
+          padding: 1px 8px; font-size: 12px; font-weight: 700;
+        }
+        .syl-reg-btn.active .syl-reg-count { background: rgba(255,255,255,0.18); color: #fff; }
+
         .syl-branch-card {
           background: #fff; border: 1px solid #eef0f3; border-radius: 12px; padding: 18px;
           transition: box-shadow 0.2s, border-color 0.2s;
@@ -397,9 +441,18 @@ export default function SyllabusPage() {
           <div className="responsive-container">
             <h2 style={{ fontFamily: "'Rajdhani', sans-serif", fontSize: "clamp(1.8rem, 3vw, 2.4rem)", fontWeight: 700, color: "#1a1a2e", margin: "0 0 40px" }}><CmsText section="syllabus" slot="download-syllabus-by-programme" /></h2>
             <div className="syl-accordion">
-              <ProgrammeAccordion title="B.Tech (UG)" branches={btechBranches} regs={btechRegs} docs={syllabi} defaultOpen />
-              <ProgrammeAccordion title="M.Tech (PG)" branches={mtechBranches} regs={mtechRegs} docs={syllabi} />
-              <ProgrammeAccordion title="MBA" branches={mbaBranches} regs={mbaRegs} docs={syllabi} />
+              {groups.map((group, i) => (
+                <ProgrammeAccordion
+                  key={group.id}
+                  title={group.name}
+                  matchWord={group.nameContains?.trim() || group.name}
+                  description={group.description}
+                  branches={branchesFor(group)}
+                  regs={regsFor(group)}
+                  docs={syllabi}
+                  defaultOpen={i === 0}
+                />
+              ))}
             </div>
           </div>
         </section>

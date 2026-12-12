@@ -1,12 +1,14 @@
 ﻿import PageResources from "@/components/PageResources";
+import LazyVideo from "@/components/ui/LazyVideo";
 import Link from "next/link";
 import CmsText from "@/components/CmsText";
+import { pageMetadata } from "@/lib/seo"
 
-export const metadata = {
-  title: "Cultural Club | K.S.R.M. College of Engineering",
-  description:
-    "K.S.R.M. College of Engineering Cultural Club celebrating creativity, talent and the spirit of togetherness through KALAKRITI and cultural events.",
-};
+export const metadata = pageMetadata({
+  title: "Cultural Club",
+  description: "K.S.R.M. College of Engineering Cultural Club celebrating creativity, talent and the spirit of togetherness through KALAKRITI and cultural events.",
+  path: "/campus-life/cultural",
+});
 
 const events = [
   {
@@ -234,14 +236,10 @@ export default function CulturalClubPage() {
             }}
           >
             <div style={{ borderRadius: 8, overflow: "hidden" }}>
-              <video autoPlay loop muted playsInline style={{ width: "100%", aspectRatio: "16 / 9", objectFit: "cover", display: "block" }}>
-                <source src="/videos/flash-mob.mp4" type="video/mp4" />
-              </video>
+              <LazyVideo src="/videos/flash-mob.mp4" />
             </div>
             <div style={{ borderRadius: 8, overflow: "hidden" }}>
-              <video autoPlay loop muted playsInline style={{ width: "100%", aspectRatio: "16 / 9", objectFit: "cover", display: "block" }}>
-                <source src="/videos/sivananda-smaranam-night-event.mp4" type="video/mp4" />
-              </video>
+              <LazyVideo src="/videos/sivananda-smaranam-night-event.mp4" />
             </div>
           </div>
         </div>

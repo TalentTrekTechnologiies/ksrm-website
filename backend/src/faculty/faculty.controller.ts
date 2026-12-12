@@ -44,10 +44,12 @@ export class FacultyController {
   findAllAdmin(
     @Query('includeDeleted') includeDeleted?: string,
     @Query('departmentId') departmentId?: string,
+    @Request() req?,
   ) {
     return this.facultyService.findAllAdmin(
       includeDeleted === 'true',
       departmentId ? parseInt(departmentId) : undefined,
+      req?.user,
     );
   }
 
@@ -66,7 +68,11 @@ export class FacultyController {
   @RequirePermission('faculty.create')
   @DepartmentScoped({ source: 'body' })
   create(@Body() createFacultyDto: CreateFacultyDto, @Request() req) {
-    return this.facultyService.create(createFacultyDto, req.user, req.requestId);
+    return this.facultyService.create(
+      createFacultyDto,
+      req.user,
+      req.requestId,
+    );
   }
 
   // Declared before @Patch(':id') so Nest does not treat "reorder" as an id.
@@ -86,7 +92,12 @@ export class FacultyController {
     @Body() updateFacultyDto: UpdateFacultyDto,
     @Request() req,
   ) {
-    return this.facultyService.update(id, updateFacultyDto, req.user, req.requestId);
+    return this.facultyService.update(
+      id,
+      updateFacultyDto,
+      req.user,
+      req.requestId,
+    );
   }
 
   @Delete(':id')

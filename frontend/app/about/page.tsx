@@ -4,12 +4,41 @@ import { mediaFile, resolveFileUrl } from "@/lib/api-base";
 import PlacedCommittees from "@/components/committees/PlacedCommittees";
 import NamedCommittees from "@/components/committees/NamedCommittees";
 import Link from "next/link"
+import { scrollToSection } from "@/lib/scroll-to-section"
 import { getDownloadsPublic, Download } from "@/lib/downloads-api";
 import { useLiveData } from "@/lib/use-live-data";
 import { LEADERSHIP } from "@/data/leadership"
+
 import CmsText from "@/components/CmsText";
 import PageResources from "@/components/PageResources";
+import { AboutVisionText, AboutMissionItems } from "@/components/about/AboutVisionMission";
 import GoverningBody from "@/components/about/GoverningBody";
+
+/**
+ * Finance Officer is hidden from the public listing at the college's request.
+ * The profile page itself is untouched - it is simply not linked from here.
+ */
+const visibleLeaders = LEADERSHIP.filter((leader) => leader.slug !== "finance-officer")
+
+/**
+ * How many columns to lay `count` cards out in, given the most the width can
+ * take.
+ *
+ * Prefers a column count that divides the cards evenly, so the last row is
+ * never a single stranded card with empty cells beside it. Four leaders in
+ * three columns is 3 + 1; in two columns it is a tidy 2 + 2.
+ *
+ * Falls back to the widest fit when nothing divides evenly - five cards in
+ * three columns is 3 + 2, which is balanced enough - so this can only improve
+ * on a fixed number, never make the row narrower for no reason.
+ */
+function leadershipColumns(count: number, max: number): number {
+  const widest = Math.min(count, max)
+  for (let cols = widest; cols >= 2; cols--) {
+    if (count % cols === 0) return cols
+  }
+  return Math.max(1, widest)
+}
 
 /** Group headings the About page's document sections are stored under, so an
  *  admin can add/remove documents in Page Content -> About and have them land
@@ -136,7 +165,7 @@ export default function About() {
 
         .k-leadership { background: #F4F3EF; }
         /* Five cards. Four columns stranded the fifth alone on a second row. */
-        .k-leadership-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 24px; align-items: stretch; }
+        .k-leadership-grid { display: grid; grid-template-columns: repeat(var(--leader-cols, 5), 1fr); gap: 24px; align-items: stretch; }
         /* The cards used to be whatever height their bio made them, so the
            "View Profile" buttons sat at four different heights. The link is a
            flex item filling its grid cell, the card fills the link, and the
@@ -192,10 +221,16 @@ export default function About() {
         .k-social-btn { display: inline-block; padding: 8px 14px; background: #2B3490; color: white; border-radius: 4px; font-size: 13px; font-weight: 600; text-decoration: none; transition: all 0.2s; }
         .k-social-btn:hover { background: #D4A500; color: #2B3490; }
 
-        /* Five across needs the room; below it the cards get too narrow to
-           read, so drop to three before the 1024 rule takes over at two. */
-        @media (max-width: 1440px) {
-          .k-leadership-grid { grid-template-columns: repeat(3, 1fr); }
+        /* Below the widest layout the cards get too narrow to read, so the
+           count drops - again rounded to something that divides the cards
+           evenly rather than stranding one on its own.
+
+           1100px, not 1440px: four cards still have ~330px each at 1440, which
+           reads perfectly well, and dropping to two that early left two very
+           wide cards per row with a lot of air in them. The old 1440 breakpoint
+           was sized for five across, which does need the room. */
+        @media (max-width: 1100px) {
+          .k-leadership-grid { grid-template-columns: repeat(var(--leader-cols-md, 3), 1fr); }
         }
         @media (max-width: 1024px) {
           .k-stats-grid { grid-template-columns: repeat(3, 1fr); }
@@ -213,7 +248,7 @@ export default function About() {
       `}</style>
 
       {/* HERO BANNER */}
-      <section className="k-hero" style={{ backgroundImage: "url('/banners/about.jpg')", backgroundSize: "cover", backgroundPosition: "center" }}>
+      <section id="about-ksrmce" className="k-hero" style={{ backgroundImage: "url('/banners/about.jpg')", backgroundSize: "cover", backgroundPosition: "center" }}>
         <div className="k-container">
           <div className="k-hero-content">
             <div className="k-hero-eyebrow">🏛️ ABOUT US</div>
@@ -225,23 +260,28 @@ export default function About() {
 
       {/* NAVIGATION MENU */}
       <style>{`
-        .nav-menu { background: white; position: sticky; top: 0; z-index: 100; border-bottom: 1px solid #E5E7EB; }
-        .nav-menu .k-container { display: flex; gap: 12px; padding: 16px 0; overflow-x: auto; align-items: center; }
+        /* Pinned below the site menu (48px, 56px under 900px), not under it;
+           wraps instead of scrolling sideways; on a phone it scrolls away. */
+        .nav-menu { background: white; position: sticky; top: 48px; z-index: 100; border-bottom: 1px solid #E5E7EB; }
+        @media (max-width: 900px) { .nav-menu { top: 56px; } }
+        @media (max-width: 768px) { .nav-menu { position: static; } }
+        .nav-menu .k-container { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px 12px; padding: 16px 0; align-items: center; }
         .nav-link { color: #666; text-decoration: none; font-weight: 600; font-size: 15px; padding: 10px 20px; border-radius: 20px; white-space: nowrap; transition: all 0.2s; }
         .nav-link:hover { color: #333; }
         .nav-link.active { background: #2B3490; color: white; }
       `}</style>
 
-      <nav className="nav-menu">
+      <nav className="nav-menu" data-section-tabs>
         <div className="k-container">
-          <a href="#stats" className="nav-link active" style={{ background: "#2B3490", color: "white" }}>About</a>
-          <a href="#vision-mission" className="nav-link">Vision & Mission</a>
-          <a href="#leadership" className="nav-link">Leadership</a>
-          <a href="#organogram" className="nav-link">Organogram</a>
-          <a href="#newsletters" className="nav-link">Newsletters</a>
-          <a href="#strategic" className="nav-link">Strategic Plan</a>
-          <a href="#policies" className="nav-link">Policies</a>
-          <a href="#contact" className="nav-link">Contact</a>
+          <a href="#stats" onClick={(e) => { e.preventDefault(); scrollToSection("stats") }} className="nav-link active" style={{ background: "#2B3490", color: "white" }}>About</a>
+          <a href="#vision-mission" onClick={(e) => { e.preventDefault(); scrollToSection("vision-mission") }} className="nav-link">Vision & Mission</a>
+          <a href="#leadership" onClick={(e) => { e.preventDefault(); scrollToSection("leadership") }} className="nav-link">Leadership</a>
+          <a href="#organogram" onClick={(e) => { e.preventDefault(); scrollToSection("organogram") }} className="nav-link">Organogram</a>
+          <a href="#newsletters" onClick={(e) => { e.preventDefault(); scrollToSection("newsletters") }} className="nav-link">Newsletters</a>
+          <a href="#strategic" onClick={(e) => { e.preventDefault(); scrollToSection("strategic") }} className="nav-link">Strategic Plan</a>
+          <a href="#policies" onClick={(e) => { e.preventDefault(); scrollToSection("policies") }} className="nav-link">Policies</a>
+          <a href="#committees-list" onClick={(e) => { e.preventDefault(); scrollToSection("committees-list") }} className="nav-link">List of Committees</a>
+          <a href="#contact" onClick={(e) => { e.preventDefault(); scrollToSection("contact") }} className="nav-link">Contact</a>
         </div>
       </nav>
 
@@ -267,25 +307,14 @@ export default function About() {
             <div>
               <h3 style={{ marginBottom: "16px" }}><CmsText section="about" slot="our-vision" /></h3>
               <div className="k-vision-box">
-                <p style={{ color: "#555", fontSize: "15px", lineHeight: "1.7" }}><CmsText section="about" slot="to-evolve-as-center-of" multiline /></p>
+                {/* Same record as the homepage: Admin -> Homepage -> Vision / Mission. */}
+                <AboutVisionText />
               </div>
             </div>
             <div>
               <h3 style={{ marginBottom: "16px" }}><CmsText section="about" slot="our-mission" /></h3>
-              <div className="k-mission-items">
-                <div className="k-mission-item">
-                  <div className="k-mission-badge">M1</div>
-                  <div className="k-mission-text">To provide high quality education with enriched curriculum blended with impactful teaching-learning practices.</div>
-                </div>
-                <div className="k-mission-item">
-                  <div className="k-mission-badge">M2</div>
-                  <div className="k-mission-text">To promote research, entrepreneurship and innovation through industry collaborations.</div>
-                </div>
-                <div className="k-mission-item">
-                  <div className="k-mission-badge">M3</div>
-                  <div className="k-mission-text">To produce highly competent professional leaders for contributing to Socio-economic development of region and the nation.</div>
-                </div>
-              </div>
+              {/* Same record as the homepage: Admin -> Homepage -> Vision / Mission. */}
+              <AboutMissionItems />
             </div>
           </div>
         </div>
@@ -308,7 +337,7 @@ export default function About() {
             </div>
             <figure className="k-charities-figure">
               {/* eslint-disable-next-line @next/next/no-img-element -- static asset */}
-              <img src="/images/leadership/correspondent.webp" alt="Smt. K. Rajeswari, Correspondent" loading="lazy" />
+              <img src="/images/leadership/correspondent.webp" alt="Smt. K. Rajeswari, Correspondent" loading="lazy" decoding="async" />
             </figure>
           </div>
 
@@ -320,7 +349,7 @@ export default function About() {
               <div key={i} className="k-trustee">
                 {t.photo ? (
                   // eslint-disable-next-line @next/next/no-img-element -- static asset, same as the Leadership cards
-                  <img src={t.photo} alt={t.name} className="k-trustee-photo" loading="lazy" />
+                  <img src={t.photo} alt={t.name} className="k-trustee-photo" loading="lazy" decoding="async" />
                 ) : (
                   <span className="k-trustee-photo k-trustee-initials">{trusteeInitials(t.name)}</span>
                 )}
@@ -340,14 +369,25 @@ export default function About() {
       <section className="k-section k-leadership" id="leadership">
         <div className="k-container">
           <h2><CmsText section="about" slot="leadership" /></h2>
-          <div className="k-leadership-grid">
-            {/* Finance Officer hidden from public listing at the college's
-                request - the profile page itself is untouched (not deleted),
-                just not linked from here. */}
-            {LEADERSHIP.filter((leader) => leader.slug !== "finance-officer").map((leader, i) => (
+          {/* Column counts come from how many leaders are actually shown - see
+              leadershipColumns. The grid was fixed at five across, from when
+              five were listed; with the Finance Officer hidden there are four,
+              so a fifth column sat permanently empty on a wide screen, and at
+              1440px and below the three-column rule left the Principal alone
+              on a row with two empty cells beside him. */}
+          <div
+            className="k-leadership-grid"
+            style={
+              {
+                "--leader-cols": leadershipColumns(visibleLeaders.length, 5),
+                "--leader-cols-md": leadershipColumns(visibleLeaders.length, 3),
+              } as React.CSSProperties
+            }
+          >
+            {visibleLeaders.map((leader, i) => (
               <Link key={i} href={`/about/${leader.slug}`} className="k-leader-link">
                 <div className="k-leadership-card" style={{ cursor: "pointer" }}>
-                  <img src={leader.photo} alt={leader.name} className="k-leader-photo" loading="lazy" />
+                  <img src={leader.photo} alt={leader.name} className="k-leader-photo" loading="lazy" decoding="async" />
                   <div className="k-leader-name">{leader.name}</div>
                   <div className="k-leader-role">{leader.role}</div>
                   <div className="k-leader-bio">{leader.paragraphs[0]}</div>
@@ -448,7 +488,24 @@ export default function About() {
         </div>
       </section>
 
-      {/* GET IN TOUCH */}
+      {/* LIST OF COMMITTEES - staff upload the committee lists (PDF or image)
+          under Downloads -> "About -> List of Committees"; a Group Label such
+          as "2025-26" groups them by year. */}
+      <PageResources
+        section="about.committees"
+        anchorId="committees-list"
+        heading="List of Committees"
+        background="#F5EFE4"
+        galleryTitle="List of Committees"
+        docsTitle="List of Committees"
+        emptyText="The list of committees will be published here shortly."
+      />
+
+      {/* Any committee the CMS points at this page - see PlacedCommittees.
+          Renders nothing until one is pointed here. */}
+      <PlacedCommittees placement="ABOUT" heading="Committees" />
+
+      {/* GET IN TOUCH - always the last block on the page. */}
       <section className="k-section k-contact" id="contact">
         <div className="k-container">
           <h2 style={{ textAlign: "center" }}><CmsText section="about" slot="get-in-touch" /></h2>
@@ -482,11 +539,6 @@ export default function About() {
           </div>
         </div>
       </section>
-    
-      {/* Any committee the CMS points at this page - see PlacedCommittees.
-          Renders nothing until one is pointed here. */}
-      <PlacedCommittees placement="ABOUT" heading="Committees" />
-
       </main>
   )
 }

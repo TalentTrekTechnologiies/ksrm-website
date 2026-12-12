@@ -1,10 +1,13 @@
 "use client";
 
 import { Fragment } from "react";
-import { mediaFile } from "@/lib/api-base";
+import Link from "next/link";
+import { scrollToSection } from "@/lib/scroll-to-section";
+import { getCommitteesPublic, Committee } from "@/lib/committees-api";
+import { useLiveData } from "@/lib/use-live-data";
 import PlacedCommittees from "@/components/committees/PlacedCommittees";
 import PageResources from "@/components/PageResources";
-import CmsText, { usePageTextValue } from "@/components/CmsText";
+import CmsText from "@/components/CmsText";
 
 const missionFunctions = [
   "Development of quality benchmarks",
@@ -33,99 +36,6 @@ const qualityPolicy = [
   "By Imparting Knowledge Through Team Work and Incessant Effort",
 ];
 
-const composition = [
-  { name: "Prof. T. Nageswara Prasad", designation: "Principal", role: "Chairperson" },
-  { name: "Mr. K. Madan Mohan Reddy", designation: "Vice-Chairman", role: "Management" },
-  { name: "Prof. T. Nageswara Prasad", designation: "Dean, Academics", role: "Member" },
-  { name: "Dr. M. Venkatanarayana", designation: "Dean, Research & Development", role: "Member" },
-  { name: "Mr. A. Ramprakash Reddy", designation: "Dean, Faculty Affairs", role: "Member" },
-  { name: "Dr. C. Ravindra Murthy", designation: "Dean, Students Affairs", role: "Member" },
-  { name: "Mr. R. Nagaraju", designation: "Dean, Training and Placements", role: "Member" },
-  { name: "Dr. N. Amaranatha Reddy", designation: "Dean, Alumni", role: "Member" },
-  { name: "Dr. M. Venugopal", designation: "Dean, Industry Relations", role: "Member" },
-  { name: "Dr. V. Giridhar", designation: "Dean, Industry Institution Interaction cell", role: "Member" },
-  { name: "Dr. T. Elia", designation: "Dean, Innovation and Entrepreneurship", role: "Member" },
-  { name: "Dr. M. V. Ravi Kishore Reddy", designation: "Controller of Examinations", role: "Member" },
-  { name: "Dr. G. Chennakesava Reddy", designation: "HoD, CE", role: "Member" },
-  { name: "Dr. A. Sudhakar", designation: "HoD, EEE", role: "Member" },
-  { name: "Dr. D. Ravikanth", designation: "HoD, ME", role: "Member" },
-  { name: "Dr. B. Bhaskar Reddy", designation: "HoD, ECE", role: "Member" },
-  { name: "Dr. V. Lokeswara Reddy", designation: "HoD, CSE", role: "Member" },
-  { name: "Dr. V. Ramachandra Reddy", designation: "HoD, H&S", role: "Member" },
-  { name: "Dr. N. Suhasini", designation: "HoD, MBA", role: "Member" },
-  { name: "Mrs. G. Sireesha", designation: "Manager, Broadcom, Bangalore", role: "Member" },
-  { name: "Mr. S. Guru Sankar", designation: "MD, Chaitanya Chemicals, Kadapa (Industry)", role: "Member" },
-  { name: "Mr. K. Subramanyam", designation: "Adolescent Health Coordinator, Mydukur, Kadapa (Dist.) (Parent)", role: "Member" },
-  { name: "Mr. M. Vara Prasad Reddy", designation: "Deputy Executive Engineer, M.I Subdivision, Kadapa. (Alumni)", role: "Member" },
-  { name: "Mr. M. Obul Das", designation: "DAS Educational & Welfare Society (NGO)", role: "Member" },
-  { name: "Ms. K. Shanmukhi Lasya", designation: "Student", role: "Member" },
-  { name: "Mr. B Bala Subramanyam", designation: "Student", role: "Member" },
-  { name: "Ms. P. Sharmila", designation: "Student", role: "Member" },
-  { name: "Dr. V. Vijaya Kishore", designation: "Prof., ECE", role: "Dean / Coordinator" },
-  { name: "Dr. I. Srinivasula Reddy", designation: "Asso. Prof., CE", role: "Dy. Dean" },
-  { name: "Mr. P. Suresh Praveen Kumar", designation: "Asst.  Prof., CE", role: "Asso. Dean" },
-  { name: "Dr. G. Srihari", designation: "Prof., ECE", role: "Asso. Dean" },
-  { name: "Mr. A. HariKrishna", designation: "Asst. Prof., ME", role: "Asso. Dean" },
-  { name: "Dr. K. Pavan Kumar", designation: "Asso. Prof., ECE", role: "Asso. Dean" },
-  { name: "Mrs. B. Swetha", designation: "Asst. Prof., CSE", role: "Asso. Dean" },
-  { name: "Dr. M. Vijaya Bhaskar Reddy", designation: "Asst. Prof., H&S", role: "Asso. Dean" },
-];
-
-const compositionGroups: Record<number, string> = {
-  0: "Chairperson: Head of the Institution",
-  1: "Management Members",
-  2: "Senior Administrative Officers",
-  12: "Senior Teachers",
-  19: "Employer / Industry / Stake holder / Members",
-  22: "Alumni / Local Society/ Student",
-  27: "IQAC Core Team",
-};
-
-const minutesYears = ["2022-23", "2021-22", "2020-21", "2019-20", "2018-19", "2017-18", "2016-17", "2015-16", "2014-15", "2013-14"];
-
-const aqarReports = [
-  { label: "2021-2022", href: mediaFile(229) },
-  { label: "2020-2021", href: mediaFile(226) },
-  { label: "2019-2020", href: mediaFile(230) },
-  { label: "2018-2019", href: mediaFile(221) },
-  { label: "2017-2018", href: mediaFile(222) },
-  { label: "2016-2017", href: mediaFile(224) },
-  { label: "2015-2016", href: mediaFile(225) },
-  { label: "2014-2015", href: mediaFile(227) },
-  { label: "2013-2014", href: mediaFile(228) },
-];
-
-const surveys = [
-  { label: "2023-2024", href: mediaFile(220) },
-  { label: "2021-2022", href: mediaFile(223) },
-  { label: "2020-2021", href: mediaFile(232) },
-  { label: "2019-2020", href: mediaFile(219) },
-  { label: "2018-2019", href: mediaFile(231) },
-];
-
-// Labels only. Each form's URL comes from Page Content -> IQAC -> "Feedback
-// form links", and a form with no URL is not rendered at all - see
-// FeedbackFormLink below. These used to point at AlumniFeedback.php and its
-// four siblings on the old site; that domain serves this site now, so all
-// five handed the visitor the homepage back instead of a form.
-const feedbackForms = [
-  { label: "Alumni Feedback" },
-  { label: "Student Feedback" },
-  { label: "Parent Feedback" },
-  { label: "Teacher Feedback" },
-  { label: "Employer Feedback" },
-];
-
-function FeedbackFormLink({ index }: { index: number }) {
-  const href = usePageTextValue("iqac", `feedbackForms.${index}.href`).trim();
-  if (!href) return null;
-  return (
-    <a href={href} target="_blank" rel="noopener noreferrer" className="iqac-feedback-btn">
-      <CmsText section="iqac" slot={`feedbackForms.${index}.label`} />
-    </a>
-  );
-}
-
 
 /**
  * `slot` is the tab's permanent id in Page Content, not its position here.
@@ -134,22 +44,26 @@ function FeedbackFormLink({ index }: { index: number }) {
  * Removing the Apex Bodies tab therefore slid Contact up into Apex Bodies'
  * wording - the tab row still read "Apex Bodies" with the section gone. Pinned
  * ids mean a tab can be removed or reordered without disturbing the rest; 5,
- * which was Apex Bodies, stays retired.
+ * which was Apex Bodies, stays retired, and so do 2, 3, 4 and 7 (Minutes, AQAR,
+ * Survey, Annual Reports), which moved to the NAAC page in 2026-10.
  */
 const tabs = [
   { slot: 0, label: "About IQAC", id: "about" },
   { slot: 1, label: "Composition", id: "composition" },
-  { slot: 2, label: "Minutes & Agenda", id: "minutes" },
-  { slot: 3, label: "AQAR Reports", id: "aqar" },
-  { slot: 4, label: "Student Survey", id: "survey" },
-  { slot: 7, label: "Annual Reports", id: "annual-reports" },
   { slot: 6, label: "Contact", id: "contact" },
 ];
 
 export default function IQACPage() {
-  const rows = composition;
+  // The roster comes from Admin -> Committees -> IQAC. It used to be a list in
+  // this file, so edits made there were saved and never shown: the CMS held the
+  // newer composition (23 of 35 rows differed) while the page kept the old one.
+  // "Finance Committee" also carries type IQAC on production, so the roster is
+  // the committee named IQAC.
+  const committees = useLiveData<Committee[]>(() => getCommitteesPublic("IQAC"), []);
+  const iqac = (committees ?? []).find((c) => /^s*iqacs*$/i.test(c.name)) ?? (committees ?? []).find((c) => /iqac/i.test(c.name));
+  const rows = (iqac?.members ?? []).filter((m) => m.isActive !== false);
 
-  const scrollTo = (id: string) => document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
+  const scrollTo = scrollToSection;
 
   return (
     <main style={{ background: "#ffffff" }}>
@@ -159,6 +73,15 @@ export default function IQACPage() {
         @media (max-width: 768px) { .responsive-container { padding-left: 20px; padding-right: 20px; } }
         @media (max-width: 480px) { .responsive-container { padding-left: 14px; padding-right: 14px; } }
 
+        /* Below the site's sticky menu bar (48px, 56px under 900px wide),
+           which covered this bar entirely once the page scrolled. */
+        .iqac-tabs { position: sticky; top: 48px; z-index: 100; background: white; box-shadow: 0 2px 8px rgba(0,0,0,0.08); padding: 16px 0; }
+        @media (max-width: 900px) { .iqac-tabs { top: 56px; } }
+        /* Wraps instead of scrolling sideways; on a phone it scrolls away
+           with the page rather than staying pinned over the content. */
+        .iqac-tabs-row { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+        @media (max-width: 768px) { .iqac-tabs { position: static; } }
+        section[id] { scroll-margin-top: 130px; }
         .iqac-tab-btn {
           background: #2B3490; color: #D4A500; padding: 8px 16px; border-radius: 6px; font-weight: 600;
           font-size: 14px; border: none; cursor: pointer; text-decoration: none; white-space: nowrap;
@@ -178,11 +101,6 @@ export default function IQACPage() {
         }
         @media (max-width: 640px) { .iqac-table th, .iqac-table td { padding: 10px 12px; font-size: 13px; } }
 
-        .iqac-minutes-btn {
-          background: #f4f3ef; padding: 16px 20px; width: 100%; text-align: left; font-weight: 700;
-          color: #2B3490; font-size: 17px; cursor: pointer; border: none; border-bottom: 1px solid #e5e7eb;
-          display: flex; justify-content: space-between; align-items: center;
-        }
         .iqac-doc-link {
           background: white; border: 1px solid #ddd; border-radius: 8px; padding: 20px; display: flex;
           align-items: center; gap: 16px; text-decoration: none; transition: all 0.2s;
@@ -198,7 +116,7 @@ export default function IQACPage() {
       `}</style>
 
       {/* HERO */}
-      <section style={{ backgroundImage: "url('/banners/iqac.webp')", backgroundSize: "cover", backgroundPosition: "center", backgroundColor: "#2B3490", padding: "80px 0", color: "white", position: "relative", minHeight: 320, display: "flex", alignItems: "flex-end", overflow: "hidden" }}>
+      <section style={{ backgroundImage: "url('/banners/iqac-v2.webp')", backgroundSize: "cover", backgroundPosition: "center", backgroundColor: "#2B3490", padding: "80px 0", color: "white", position: "relative", minHeight: 320, display: "flex", alignItems: "flex-end", overflow: "hidden" }}>
         <div style={{ position: "absolute", inset: 0, background: "linear-gradient(180deg, rgba(0,0,0,0) 0%, rgba(0,0,0,0.4) 100%)", pointerEvents: "none" }} />
         <div style={{ position: "relative", zIndex: 2, width: "100%" }}>
           <div className="responsive-container">
@@ -213,12 +131,16 @@ export default function IQACPage() {
       </section>
 
       {/* STICKY TABS */}
-      <div style={{ position: "sticky", top: 0, zIndex: 100, background: "white", boxShadow: "0 2px 8px rgba(0,0,0,0.08)", padding: "16px 0", overflowX: "auto" }}>
+      <div className="iqac-tabs" data-section-tabs>
         <div className="responsive-container">
-          <div style={{ display: "flex", gap: 8, overflowX: "auto", paddingBottom: 8 }}>
+          <div className="iqac-tabs-row">
             {tabs.map((t) => (
               <button key={t.id} className="iqac-tab-btn" onClick={() => scrollTo(t.id)}><CmsText section="iqac" slot={`tabs.${t.slot}.label`} /></button>
             ))}
+            {/* Minutes, AQARs, the survey and annual reports moved to the NAAC
+                page with the college's IQAC outline; this keeps them one click
+                away for anyone who looks for them here. */}
+            <Link href="/naac" className="iqac-tab-btn" style={{ background: "#D4A500", color: "#2B3490" }}>NAAC: AQARs, Minutes, Surveys →</Link>
           </div>
         </div>
       </div>
@@ -285,6 +207,13 @@ export default function IQACPage() {
       <section id="composition" style={{ padding: "80px 0", background: "#f4f3ef" }}>
         <div className="responsive-container">
           <h2 style={{ fontSize: "clamp(2rem, 3vw, 2.6rem)", fontWeight: 800, fontFamily: "'Rajdhani', sans-serif", color: "#2B3490", marginBottom: 40, textAlign: "center" }}><CmsText section="iqac" slot="iqac-composition-35-members" /></h2>
+          {committees === null ? (
+            // Holds the table's space while the roster loads, so the page
+            // below does not jump when it arrives.
+            <div aria-busy="true" style={{ minHeight: "60vh" }} />
+          ) : rows.length === 0 ? (
+            <p style={{ textAlign: "center", color: "#666", fontStyle: "italic" }}>The IQAC composition will be published here.</p>
+          ) : (
           <div className="iqac-table-wrapper">
             <table className="iqac-table">
               <thead>
@@ -292,10 +221,12 @@ export default function IQACPage() {
               </thead>
               <tbody>
                 {rows.map((c, i) => (
-                  <Fragment key={i}>
-                    {compositionGroups[i] && (
-                      <tr className="iqac-group-row" key={`group-${i}`}>
-                        <td colSpan={4}>{compositionGroups[i]}</td>
+                  <Fragment key={c.id}>
+                    {/* A member's "Group heading" (Admin -> Committees) starts a
+                        group that runs until the next member with one. */}
+                    {c.groupLabel?.trim() && (
+                      <tr className="iqac-group-row">
+                        <td colSpan={4}>{c.groupLabel}</td>
                       </tr>
                     )}
                     <tr style={{ background: i % 2 === 0 ? "white" : "#f9f9f9" }}>
@@ -307,7 +238,7 @@ export default function IQACPage() {
                         {c.designation}
                       </td>
                       <td>
-                        {c.role === "Chairperson" || c.role === "Dean / Coordinator" ? (
+                        {/chairperson|coordinator/i.test(c.role) ? (
                           <span style={{ background: "#2B3490", color: "#D4A500", fontSize: 11, padding: "2px 8px", borderRadius: 4, fontWeight: 700 }}>
                             {c.role}
                           </span>
@@ -319,86 +250,10 @@ export default function IQACPage() {
               </tbody>
             </table>
           </div>
+          )}
         </div>
           {/* Anything uploaded to "IQAC -> Composition" in Documents. */}
           <PageResources section="iqac.composition" embedded />
-      </section>
-
-      {/* MINUTES */}
-      <section id="minutes" style={{ padding: "80px 0", background: "white" }}>
-        <div className="responsive-container">
-          <h2 style={{ fontSize: "clamp(2rem, 3vw, 2.6rem)", fontWeight: 800, fontFamily: "'Rajdhani', sans-serif", color: "#2B3490", marginBottom: 40, textAlign: "center" }}><CmsText section="iqac" slot="minutes-of-meeting" /></h2>
-          <div style={{ maxWidth: 800, margin: "0 auto" }}>
-            {minutesYears.map((y) => (
-              <div key={y} style={{ marginBottom: 8 }}>
-                <button className="iqac-minutes-btn">{y}<span style={{ fontSize: 12 }}>v</span></button>
-              </div>
-            ))}
-          </div>
-        </div>
-          {/* Anything uploaded to "IQAC -> Minutes" in Documents. */}
-          <PageResources section="iqac.minutes" embedded />
-      </section>
-
-      {/* AQAR */}
-      <section id="aqar" style={{ padding: "80px 0", background: "#f4f3ef" }}>
-        <div className="responsive-container">
-          <h2 style={{ fontSize: "clamp(2rem, 3vw, 2.6rem)", fontWeight: 800, fontFamily: "'Rajdhani', sans-serif", color: "#2B3490", marginBottom: 40, textAlign: "center" }}><CmsText section="iqac" slot="aqar-reports" /></h2>
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(280px, 1fr))", gap: 16 }}>
-            {aqarReports.map((r) => (
-              <a href={r.href} target="_blank" rel="noopener noreferrer" className="iqac-doc-link" key={r.label}>
-                <div style={{ background: "#eef1ff", width: 44, height: 44, borderRadius: 6, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 12, fontWeight: 700, color: "#2B3490", flexShrink: 0 }}>PDF</div>
-                <div style={{ flex: 1 }}>
-                  <div style={{ fontWeight: 700, color: "#2B3490", fontSize: 14, marginBottom: 4 }}>AQAR Report {r.label}</div>
-                  <div style={{ fontSize: 12, color: "#999" }}>Annual Quality Assurance Report</div>
-                </div>
-                <div style={{ fontSize: 18, color: "#D4A500" }}>Download</div>
-              </a>
-            ))}
-          </div>
-        </div>
-          {/* Anything uploaded to "IQAC -> Aqar" in Documents. */}
-          <PageResources section="iqac.aqar" embedded />
-      </section>
-
-      {/* SURVEY */}
-      <section id="survey" style={{ padding: "80px 0", background: "white" }}>
-        <div className="responsive-container">
-          <h2 style={{ fontSize: "clamp(2rem, 3vw, 2.6rem)", fontWeight: 800, fontFamily: "'Rajdhani', sans-serif", color: "#2B3490", marginBottom: 40, textAlign: "center" }}><CmsText section="iqac" slot="student-satisfaction-survey" /></h2>
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(280px, 1fr))", gap: 16, marginBottom: 48 }}>
-            {surveys.map((s) => (
-              <a href={s.href} target="_blank" rel="noopener noreferrer" className="iqac-doc-link" key={s.label}>
-                <div style={{ background: "#eef1ff", width: 44, height: 44, borderRadius: 6, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 12, fontWeight: 700, color: "#2B3490", flexShrink: 0 }}>PDF</div>
-                <div style={{ flex: 1 }}>
-                  <div style={{ fontWeight: 700, color: "#2B3490", fontSize: 14, marginBottom: 4 }}>Survey {s.label}</div>
-                  <div style={{ fontSize: 12, color: "#999" }}>Student Satisfaction Report</div>
-                </div>
-                <div style={{ fontSize: 18, color: "#D4A500" }}>Download</div>
-              </a>
-            ))}
-          </div>
-          <h3 style={{ fontSize: 20, fontWeight: 700, color: "#2B3490", marginBottom: 20, textAlign: "center" }}><CmsText section="iqac" slot="feedback-forms" /></h3>
-          <div style={{ display: "flex", flexWrap: "wrap", gap: 12, justifyContent: "center" }}>
-            {feedbackForms.map((f, _i) => (
-              <FeedbackFormLink key={f.label} index={_i} />
-            ))}
-          </div>
-        </div>
-          {/* Anything uploaded to "IQAC -> Survey" in Documents. */}
-          <PageResources section="iqac.survey" embedded />
-      </section>
-
-      {/* ANNUAL REPORTS - separate from AQAR Reports above (Annual Quality
-          Assurance Report is a distinct, NAAC-specific document from the
-          institution's general Annual Report). Three documents that had been
-          filed under AQAR by title-guessing during migration were moved here
-          to this pageSection ("iqac.annualreports") since that is what they
-          actually are. */}
-      <section id="annual-reports" style={{ padding: "80px 0", background: "white" }}>
-        <div className="responsive-container">
-          <h2 style={{ fontSize: "clamp(2rem, 3vw, 2.6rem)", fontWeight: 800, fontFamily: "'Rajdhani', sans-serif", color: "#2B3490", marginBottom: 40, textAlign: "center" }}><CmsText section="iqac" slot="annual-reports-heading" /></h2>
-          <PageResources section="iqac.annualreports" embedded maxVisible={10} />
-        </div>
       </section>
 
       {/* The Governing Body, Academic Council and Finance Committee used to sit
@@ -407,7 +262,14 @@ export default function IQACPage() {
           menu had always pointed. The "IQAC -> Apex Bodies" upload target is
           gone with the section; nothing had been filed under it. */}
 
-      {/* CONTACT */}
+      {/* Any committee the CMS points at this page - see PlacedCommittees.
+          Renders nothing until one is pointed here. */}
+      <PlacedCommittees placement="IQAC" heading="Committees" />
+
+      {/* Minutes filed here show on the NAAC page's Minutes section instead. */}
+      <PageResources section="iqac" leaveOut={{ titlePattern: "minutes|\\bmom\\b|agenda" }} />
+
+      {/* CONTACT - always the last block on the page. */}
       <section id="contact" style={{ padding: "80px 0", background: "white" }}>
         <div className="responsive-container">
           <h2 style={{ fontSize: "clamp(2rem, 3vw, 2.6rem)", fontWeight: 800, fontFamily: "'Rajdhani', sans-serif", color: "#2B3490", marginBottom: 40, textAlign: "center" }}><CmsText section="iqac" slot="contact-iqac" /></h2>
@@ -423,11 +285,6 @@ export default function IQACPage() {
           </div>
         </div>
       </section>
-      {/* Any committee the CMS points at this page - see PlacedCommittees.
-          Renders nothing until one is pointed here. */}
-      <PlacedCommittees placement="IQAC" heading="Committees" />
-
-      <PageResources section="iqac" />
     </main>
   );
 }

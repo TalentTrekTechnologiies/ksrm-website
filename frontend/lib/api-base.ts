@@ -48,9 +48,53 @@ export function mediaFile(id: number): string {
  * Anything already absolute, or pointing somewhere else entirely (an external
  * site, a static file under /public), is returned untouched.
  */
+/**
+ * Props for an <img> in a grid: a smaller copy of a Media Library image, with
+ * the original as the fallback.
+ *
+ * Grids used to load every photo's original - 0.5-1.8 MB each, ~70 MB for the
+ * Gallery page - though the Media Library keeps an 800px WebP of each upload
+ * (MEDIUM, ~70 KB). Images imported from the old site may not have one until
+ * backend/scripts/backfill-image-variants.ts has run, so a missing copy falls
+ * back to the original instead of showing as broken. A URL that is not a
+ * Media Library original (a static file, a video) is used as it is.
+ *
+ * Usage: <img {...thumbProps(item.imageUrl)} alt="..." loading="lazy" />
+ */
+export function thumbProps(
+  url: string | null | undefined,
+  size: "SMALL" | "MEDIUM" | "LARGE" = "MEDIUM",
+  /** Runs when even the original fails - e.g. to hide the tile. */
+  onFinalError?: (img: HTMLImageElement) => void,
+) {
+  const original = resolveFileUrl(url);
+  const thumb = original.replace(/\/media\/file\/(\d+)\/ORIGINAL\/SOURCE$/, `/media/file/$1/${size}/WEBP`);
+  return {
+    src: thumb,
+    onError: (e: { currentTarget: HTMLImageElement }) => {
+      const img = e.currentTarget;
+      if (thumb !== original && img.dataset.fellBack !== "1") {
+        img.dataset.fellBack = "1";
+        img.src = original;
+        return;
+      }
+      onFinalError?.(img);
+    },
+  };
+}
+
 export function resolveFileUrl(url: string | null | undefined): string {
   if (!url) return "";
   const trimmed = url.trim();
+  // A Media Library file is only ever served by this site's own API, so an
+  // absolute one is re-pointed at it whatever host it was saved against.
+  // Rows saved while the API answered on a bare IP still carried
+  // "http://200.141.7.253/api/media/file/...": on the HTTPS site the browser
+  // refused it as mixed content, and the H&S department video never played.
+  const media = trimmed.match(/^https?:\/\/[^/]+\/api(\/media\/file\/.*)$/i);
+  if (media) return `${API_BASE}${media[1]}`;
+  // Stored without the /api prefix, which the static host answers with a 404.
+  if (trimmed.startsWith("/media/file/")) return `${API_BASE}${trimmed}`;
   if (/^(https?:|data:|mailto:|tel:)/i.test(trimmed)) return trimmed;
   // API_BASE already carries the /api prefix, so the stored one is dropped
   // rather than doubled.

@@ -6,6 +6,8 @@ import CmsText from "@/components/CmsText";
 import { useMemo } from "react";
 import { getDownloadsPublic, Download } from "@/lib/downloads-api";
 import { useLiveData } from "@/lib/use-live-data";
+import { academicYearOf } from "@/lib/academic-year";
+import { getExamNotificationsPublic, ExamNotification } from "@/lib/exam-notifications-api";
 import AcademicYear from "@/components/AcademicYear";
 
 /**
@@ -20,15 +22,19 @@ import AcademicYear from "@/components/AcademicYear";
  */
 
 /** "Academic Calendar - B.Tech III & IV Semester AY 2025-26" -> "2025-2026". */
-function academicYearOf(title: string): string {
-  const span = title.match(/(20\d{2})\s*[-–]\s*(\d{2,4})/);
-  if (span) {
-    const from = span[1];
-    const to = span[2].length === 2 ? from.slice(0, 2) + span[2] : span[2];
-    return `${from}–${to}`;
-  }
-  const single = title.match(/(20\d{2})/);
-  return single ? single[1] : "Other";
+/**
+ * The heading a calendar sits under.
+ *
+ * Delegates to the shared rule so this page and the Examinations page cannot
+ * disagree - they did, and renaming a document fixed one and not the other.
+ * A lone year is kept as its own heading here (this page has always shown
+ * "2023" groups) rather than being folded into "Other".
+ */
+function calendarYearOf(doc: { academicYear?: string | null; title?: string | null }): string {
+  const year = academicYearOf(doc);
+  if (year) return year;
+  const lone = (doc.title ?? "").match(/(20\d{2})/);
+  return lone ? lone[1] : "Other";
 }
 
 function DownloadIcon() {
@@ -82,17 +88,64 @@ export default function AcademicCalendarPage() {
     [],
   );
 
+  // Calendars posted as exam NOTIFICATIONS rather than uploaded as documents.
+  //
+  // The Examinations page shows both, so a calendar added under Exam
+  // Notifications -> Academic Calendars appeared there and nowhere else, and
+  // the college had no way of knowing which of the two places they had used.
+  // Reading both here means it does not matter which one an admin picks.
+  const fromNotifications = useLiveData<ExamNotification[]>(
+    () => getExamNotificationsPublic("CALENDAR").catch(() => [] as ExamNotification[]),
+    [],
+  );
+
   const years = useMemo(() => {
-    const seen = new Set<string>();
-    const merged = [...(filed ?? []), ...(fromExams ?? [])].filter((d) => {
-      if (seen.has(d.fileUrl)) return false;
-      seen.add(d.fileUrl);
+    // A notification carries its file on buttonUrl and its year as a field,
+    // so it is reshaped to look like a document before merging - one list, one
+    // grouping, one sort, rather than two half-lists rendered side by side.
+    //
+    // Its academicYear is authoritative when set: an admin picked it from a
+    // dropdown, which beats reading a year out of a filename.
+    const asDocuments: Download[] = (fromNotifications ?? [])
+      .filter((n) => n.isPublished && n.isActive && n.buttonUrl)
+      .map((n) => ({
+        ...(n as unknown as Download),
+        title: n.academicYear ? `${n.title} ${n.academicYear}` : n.title,
+        fileUrl: n.buttonUrl as string,
+        description: n.description,
+      }));
+
+    // Documents are deduplicated by RECORD, not by file.
+    //
+    // Deduplicating on fileUrl silently hid documents: two calendars that
+    // point at the same PDF - which happens whenever an admin picks an
+    // existing file from the Media Library instead of uploading a new copy -
+    // collapsed into one, and whichever came second vanished from the page
+    // while sitting perfectly happily in the database. That is the "every time
+    // I upload, one goes missing" report: nothing was ever deleted.
+    //
+    // A record is a deliberate act - somebody created it, titled it and filed
+    // it - so every record is shown. The same file appearing twice under two
+    // titles is the admin's business, and visible enough for them to fix.
+    const byId = new Set<number>();
+    const documents = [...(filed ?? []), ...(fromExams ?? [])].filter((d) => {
+      if (!d.fileUrl || byId.has(d.id)) return false;
+      byId.add(d.id);
       return true;
     });
 
+    // Notifications ARE deduplicated against the documents by file, because a
+    // calendar both uploaded and posted is one calendar published twice by
+    // two different routes - not two records an admin meant to keep.
+    const documentFiles = new Set(documents.map((d) => d.fileUrl));
+    const merged = [
+      ...documents,
+      ...asDocuments.filter((n) => n.fileUrl && !documentFiles.has(n.fileUrl)),
+    ];
+
     const groups = new Map<string, { title: string; reg: string; file: string }[]>();
     for (const d of merged) {
-      const year = academicYearOf(d.title);
+      const year = calendarYearOf(d);
       const rows = groups.get(year) ?? [];
       rows.push({ title: d.title, reg: d.description ?? "", file: resolveFileUrl(d.fileUrl) });
       groups.set(year, rows);
@@ -101,7 +154,7 @@ export default function AcademicCalendarPage() {
     return [...groups.entries()].sort((a, b) =>
       a[0] === "Other" ? 1 : b[0] === "Other" ? -1 : b[0].localeCompare(a[0]),
     );
-  }, [filed, fromExams]);
+  }, [filed, fromExams, fromNotifications]);
 
   return (
     <>
@@ -294,7 +347,7 @@ export default function AcademicCalendarPage() {
               <h1 className="ac-hero-title"><CmsText section="academics.calendar" slot="academic-calendar" /></h1>
               <p className="ac-hero-tagline"><CmsText section="academics.calendar" slot="stay-on-track-with-semester" /></p>
               <div className="ac-year-badge">Current AY: <AcademicYear /></div>
-              <a href="https://www.jemexam.com/ksrmresult/results_notifications.php" target="_blank" rel="noopener noreferrer" className="ac-cta-button">
+              <a href="/examinations/results/" className="ac-cta-button">
                 <ExternalLinkIcon />View Exam Results
               </a>
             </div>
@@ -339,11 +392,16 @@ export default function AcademicCalendarPage() {
               </div>
               <div className="ac-contact-item">
                 <h4><CmsText section="academics.calendar" slot="phone" /></h4>
-                <p><a href="tel:+918143731980">+91 8143731980 / 08562 295972</a></p>
+                {/* The Examination Section's own number, not the admissions
+                    line. This band answers calendar and timetable queries, and
+                    it carried the admissions number and the Principal's
+                    address - so anyone ringing about an exam reached the wrong
+                    desk. */}
+                <p><a href="tel:+919154925978">+91 91549 25978</a></p>
               </div>
               <div className="ac-contact-item">
                 <h4><CmsText section="academics.calendar" slot="email" /></h4>
-                <p><a href="mailto:principal@ksrmce.ac.in">principal@ksrmce.ac.in</a></p>
+                <p><a href="mailto:ce@ksrmce.ac.in">ce@ksrmce.ac.in</a></p>
               </div>
             </div>
           </div>

@@ -1,12 +1,14 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
+import Link from "next/link"
 import { usePathname, useSearchParams } from "next/navigation"
 import { Loader2, Plus, Trash2, FileText, Image as ImageIcon, Video as VideoIcon, Type } from "lucide-react"
 import PermissionGate from "@/components/admin/cms/PermissionGate"
 import MediaField from "@/components/admin/cms/MediaField"
 import PageTableEditor from "@/components/admin/PageTableEditor"
 import PageTextEditor from "@/components/admin/PageTextEditor"
+import NaacCertificateSlot from "@/components/admin/naac/NaacCertificateSlot"
 import { PAGE_TEXT, pagesWithText } from "@/lib/page-text-registry"
 import {
   TextField,
@@ -18,7 +20,7 @@ import {
 import { ApiError } from "@/lib/api-client"
 import { useCmsConfirm } from "@/components/admin/cms/CmsConfirmProvider"
 import {
-  PAGE_SECTIONS,
+  PAGE_CONTENT_SECTIONS,
   getDownloadsAdmin,
   createDownload,
   deleteDownload,
@@ -31,7 +33,11 @@ import {
   deleteGalleryImage,
   GalleryImage,
 } from "@/lib/gallery-api"
-import { getDepartmentsAdmin, Department } from "@/lib/departments-api"
+import { getDepartmentsAdmin, Department, isAcademicDepartment } from "@/lib/departments-api"
+import { getStoredAdmin, allowedPageRoots, pageSectionRoot } from "@/lib/auth"
+import PageDocumentsManager from "@/components/admin/PageDocumentsManager"
+import { NAAC_DOC_BLOCKS } from "@/lib/naac-page-blocks"
+import { docsForSection, type PageDocSource } from "@/lib/page-doc-sources"
 
 /**
  * "Pick a place → manage everything on it." One screen listing every public
@@ -59,7 +65,9 @@ const CATEGORY_OPTIONS = [
  * pages' text panels would exist but be unreachable from the dropdown.
  */
 const ALL_PAGES = (() => {
-  const byValue = new Map(PAGE_SECTIONS.map((s) => [s.value, s]))
+  // PAGE_CONTENT_SECTIONS already excludes the sections managed elsewhere, and
+  // is the same list the sidebar renders - see downloads-api.ts.
+  const byValue = new Map(PAGE_CONTENT_SECTIONS.map((s) => [s.value, s]))
   for (const p of pagesWithText()) if (!byValue.has(p.value)) byValue.set(p.value, p)
   return [...byValue.values()].sort((a, b) => a.label.localeCompare(b.label))
 })()
@@ -81,26 +89,55 @@ function parseTarget(v: string): Target | null {
 
 type AddKind = "doc" | "image" | "video" | null
 
+/**
+ * Sections whose documents the NAAC page shows by its own rules - most of its
+ * files are old-site migrations filed under the broad "naac" section and
+ * pulled into DVV, SSR and the rest by heading or title. Listing these by
+ * section name alone showed "No documents" under sections full of files, so
+ * they get the NAAC page's own blocks instead.
+ */
+const NAAC_BLOCK_FOR_SECTION = new Map(
+  NAAC_DOC_BLOCKS.filter((b) => b.rules.section !== "naac").map((b) => [b.rules.section, b.id]),
+)
+const isNaacSection = (s: string) => s === "naac" || NAAC_BLOCK_FOR_SECTION.has(s)
+
 function PageContentInner() {
+  // Restrict the page list to what this admin actually owns. The backend's
+  // PageSectionOwnershipGuard rejects a write to anything else, so offering
+  // the full list would just hand them a 403 after they had filled the form.
+  const admin = getStoredAdmin()
+  const allowedRoots = allowedPageRoots(admin)
+  const pages = useMemo(
+    () =>
+      allowedRoots === null
+        ? ALL_PAGES
+        : ALL_PAGES.filter((p) => allowedRoots.has(pageSectionRoot(p.value))),
+    [allowedRoots],
+  )
+
   const { confirm, notifySaved } = useCmsConfirm()
   const pathname = usePathname()
   const searchParams = useSearchParams()
   const [selection, setSelection] = useState("")
   const [departments, setDepartments] = useState<Department[]>([])
   const [docs, setDocs] = useState<Download[]>([])
+  // Set when the page also shows documents filed under other sections.
+  const [docsFrom, setDocsFrom] = useState<{ source: PageDocSource; pulledIn: number } | null>(null)
   const [images, setImages] = useState<GalleryImage[]>([])
   const [videos, setVideos] = useState<GalleryImage[]>([])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const [adding, setAdding] = useState<AddKind>(null)
+  // Bumped on every load, so the NAAC block view re-reads after an add/delete here.
+  const [reloadKey, setReloadKey] = useState(0)
 
   const [docForm, setDocForm] = useState({ title: "", category: "OTHER" as DownloadCategory, fileUrl: "", mediaId: null as number | null })
   const [mediaForm, setMediaForm] = useState({ title: "", url: "", mediaId: null as number | null })
 
   useEffect(() => {
     getDepartmentsAdmin()
-      .then((d) => setDepartments(d.filter((x) => x.isActive)))
+      .then((d) => setDepartments(d.filter((x) => x.isActive && isAcademicDepartment(x))))
       .catch(() => setDepartments([]))
   }, [])
 
@@ -131,7 +168,12 @@ function PageContentInner() {
       ])
       // Department queries are already scoped server-side; page queries filter
       // on the routed section here.
-      const docsFor = t.kind === "page" ? allDocs.filter((d) => d.pageSection === t.section) : allDocs
+      // What the public page shows for this section - for most pages the
+      // section's own documents, but some also list files filed elsewhere
+      // (lib/page-doc-sources), which an exact match reported as missing.
+      const forPage = t.kind === "page" ? docsForSection(allDocs, t.section) : null
+      const docsFor = forPage ? forPage.docs : allDocs
+      setDocsFrom(forPage?.source && forPage.pulledIn > 0 ? { source: forPage.source, pulledIn: forPage.pulledIn } : null)
       const galFor = t.kind === "page" ? allGallery.filter((g) => g.pageSection === t.section) : allGallery
       setDocs(docsFor)
       setImages(galFor.filter((g) => g.category !== VIDEO_CATEGORY))
@@ -140,6 +182,7 @@ function PageContentInner() {
       setError(err instanceof ApiError ? err.message : "Failed to load this page's content")
     } finally {
       setLoading(false)
+      setReloadKey((k) => k + 1)
     }
   }
 
@@ -232,7 +275,7 @@ function PageContentInner() {
   const targetLabel = !target
     ? ""
     : target.kind === "page"
-      ? PAGE_SECTIONS.find((s) => s.value === target.section)?.label ?? target.section
+      ? ALL_PAGES.find((s) => s.value === target.section)?.label ?? target.section
       : departments.find((d) => d.id === target.departmentId)?.name ?? "Department"
 
   function AddButtons() {
@@ -267,7 +310,7 @@ function PageContentInner() {
         >
           <option value="">Select…</option>
           <optgroup label="Pages">
-            {ALL_PAGES.map((s) => (
+            {pages.map((s) => (
               <option key={s.value} value={`page:${s.value}`}>{s.label}</option>
             ))}
           </optgroup>
@@ -329,6 +372,10 @@ function PageContentInner() {
             </div>
           )}
 
+          {/* The single certificate behind the NAAC page's A+ badge. Replace
+              only - see NaacCertificateSlot. */}
+          {target.kind === "page" && target.section === "naac" && <NaacCertificateSlot />}
+
           {/* PAGE TEXT - the page's own wording. First, because it is the part
               of a page an editor most often comes here to change. Only shown
               for pages listed in the text registry; the rest of this screen
@@ -346,11 +393,53 @@ function PageContentInner() {
               targets: tables are keyed by pageSection, not by department. */}
           {target.kind === "page" && <PageTableEditor pageSection={target.section} />}
 
-          {/* DOCUMENTS */}
+          {/* DOCUMENTS
+              A page whose documents have a screen of their own is sent there
+              instead of listing them twice. Syllabus is the case that forced
+              it: all seventy of its files carry pageSection "syllabus", so
+              this screen and Academics -> Syllabus showed the same library
+              through two different lenses, and an edit made in one was a
+              surprise in the other. */}
+          {target.kind === "page" && isNaacSection(target.section) ? (
+            <section>
+              <h3 className="mb-2 flex items-center gap-2 text-sm font-bold uppercase tracking-wide text-slate-500">
+                <FileText className="h-4 w-4" /> Documents
+              </h3>
+              <PageDocumentsManager
+                key={reloadKey}
+                blocks={NAAC_DOC_BLOCKS}
+                pageName="NAAC page"
+                pagePath="/naac"
+                initialBlockId={NAAC_BLOCK_FOR_SECTION.get(target.section)}
+              />
+            </section>
+          ) : target.kind === "page" && DEDICATED_DOCUMENT_SCREENS[target.section] ? (
+            <section>
+              <h3 className="mb-2 flex items-center gap-2 text-sm font-bold uppercase tracking-wide text-slate-500">
+                <FileText className="h-4 w-4" /> Documents ({docs.length})
+              </h3>
+              <div className="rounded-xl border border-admin-border bg-admin-bg px-4 py-3 text-sm text-slate-600">
+                These {docs.length} documents are managed on{" "}
+                <Link
+                  href={DEDICATED_DOCUMENT_SCREENS[target.section].href}
+                  className="font-semibold text-admin-primary hover:underline"
+                >
+                  {DEDICATED_DOCUMENT_SCREENS[target.section].label}
+                </Link>
+                , where {DEDICATED_DOCUMENT_SCREENS[target.section].why}. This screen
+                still owns the page's wording, tables and images above.
+              </div>
+            </section>
+          ) : (
           <section>
             <h3 className="mb-2 flex items-center gap-2 text-sm font-bold uppercase tracking-wide text-slate-500">
               <FileText className="h-4 w-4" /> Documents ({docs.length})
             </h3>
+            {docsFrom && (
+              <p className="mb-2 rounded-lg bg-sky-50 px-3 py-2.5 text-sm text-sky-900">
+                {`Everything the ${docsFrom.source.where} shows: ${docs.length - docsFrom.pulledIn} filed under this section and ${docsFrom.pulledIn} filed under another section that the page also lists. Deleting one here removes it from every page that shows it.`}
+              </p>
+            )}
             {docs.length === 0 ? (
               <p className="rounded-xl border border-dashed border-admin-border p-5 text-center text-sm text-slate-400">No documents here yet.</p>
             ) : (
@@ -360,7 +449,11 @@ function PageContentInner() {
                     <FileText className="h-4 w-4 shrink-0 text-slate-400" />
                     <div className="min-w-0 flex-1">
                       <p className="truncate text-sm font-semibold text-slate-700">{d.title}</p>
-                      <p className="truncate text-xs text-slate-500">{d.category}</p>
+                      <p className="truncate text-xs text-slate-500">
+                        {d.category}
+                        {target.kind === "page" && (d.pageSection ?? "") !== target.section &&
+                          ` · filed under ${ALL_PAGES.find((p) => p.value === d.pageSection)?.label ?? (d.pageSection || "no page")}`}
+                      </p>
                     </div>
                     <a href={d.fileUrl} target="_blank" rel="noreferrer" className="text-xs font-semibold text-admin-primary hover:underline">Open</a>
                     <button type="button" onClick={() => removeDoc(d)} aria-label="Delete" className="rounded-lg p-2 text-slate-400 hover:bg-red-50 hover:text-red-600">
@@ -371,6 +464,7 @@ function PageContentInner() {
               </ul>
             )}
           </section>
+          )}
 
           {/* IMAGES */}
           <section>
@@ -424,6 +518,28 @@ function PageContentInner() {
       )}
     </div>
   )
+}
+
+/**
+ * Pages whose documents belong to a screen of their own.
+ *
+ * Every syllabus file carries pageSection "syllabus", so this screen listed
+ * the same seventy documents that Academics -> Syllabus manages - two windows
+ * onto one library, each showing it differently, which is exactly the
+ * confusion a single Page Content screen was meant to avoid.
+ *
+ * Adding a page here moves only its Documents block. Its wording, tables and
+ * images stay here, because nowhere else edits those.
+ */
+const DEDICATED_DOCUMENT_SCREENS: Record<
+  string,
+  { href: string; label: string; why: string }
+> = {
+  syllabus: {
+    href: "/admin/academics",
+    label: "Academics -> Syllabus",
+    why: "each one is filed under a regulation and a branch you choose",
+  },
 }
 
 export default function PageContentManager() {

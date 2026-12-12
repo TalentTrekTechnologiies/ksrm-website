@@ -1,6 +1,8 @@
 "use client"
 
 import { useRef, useState } from "react"
+import UploadDestinationHint from "@/components/admin/UploadDestinationHint"
+import { describeDestination, destinationText, type UploadDraft } from "@/lib/upload-destinations"
 import { AlertTriangle, CheckCircle2, FileText, Loader2, Trash2, UploadCloud, X } from "lucide-react"
 import { SelectField, TextField } from "@/components/admin/cms/CmsForm"
 import { ApiError } from "@/lib/api-client"
@@ -54,22 +56,31 @@ export default function BulkDocumentUpload({
   defaultCategory = "OTHER",
   defaultPageSection = "",
   pageSectionOptions,
+  pageSectionLabel = "Show on page",
+  pageSectionHelper,
   departmentId,
   onDone,
   onCancel,
 }: {
   defaultCategory?: DownloadCategory
   defaultPageSection?: string
+  /** Wording for the section picker. "Show on page" is right on the general
+   *  Documents screen; a module that only routes within ONE page (Exam
+   *  Notifications) needs to ask which list, not which page. */
+  pageSectionLabel?: string
+  pageSectionHelper?: string
   /** Restricts the page dropdown - the Examinations tab offers only its own sections. */
   pageSectionOptions?: { value: string; label: string }[]
   departmentId?: number
-  onDone: (count: number) => void
+  /** `where` says where the batch landed on the site, for the success message. */
+  onDone: (count: number, where?: string) => void
   onCancel: () => void
 }) {
   const [rows, setRows] = useState<Row[]>([])
   const [category, setCategory] = useState<DownloadCategory>(defaultCategory)
   const [pageSection, setPageSection] = useState(defaultPageSection)
   const [groupLabel, setGroupLabel] = useState("")
+  const [folderPath, setFolderPath] = useState("")
   const [busy, setBusy] = useState(false)
   const [progress, setProgress] = useState(0)
   const [stage, setStage] = useState<"idle" | "uploading" | "publishing">("idle")
@@ -78,6 +89,16 @@ export default function BulkDocumentUpload({
   const inputRef = useRef<HTMLInputElement>(null)
 
   const sections = pageSectionOptions ?? PAGE_SECTIONS
+  const isIqac = pageSection === "iqac" || pageSection.startsWith("iqac.")
+  // One draft per file (titles can send files to different Examinations
+  // blocks); before any file is added, one blank draft so the page shows.
+  const drafts: UploadDraft[] = (rows.length ? rows.map((r) => r.title) : [""]).map((title) => ({
+    pageSection,
+    category,
+    title,
+    groupLabel,
+    folderPath: isIqac ? folderPath : null,
+  }))
 
   function addFiles(files: FileList | File[]) {
     const incoming = Array.from(files)
@@ -133,6 +154,9 @@ export default function BulkDocumentUpload({
         category,
         pageSection: pageSection || undefined,
         groupLabel: groupLabel.trim() || undefined,
+        ...(pageSection === "iqac" || pageSection.startsWith("iqac.")
+          ? { folderPath: folderPath.trim() || undefined }
+          : {}),
         departmentId,
         isActive: true,
       })
@@ -149,7 +173,14 @@ export default function BulkDocumentUpload({
         return
       }
 
-      onDone(items.length)
+      const where = [
+        ...new Set(
+          items.map((it) =>
+            destinationText(describeDestination({ ...drafts[0], title: it.title })),
+          ),
+        ),
+      ].join("; ")
+      onDone(items.length, where)
     } catch (err) {
       setError(err instanceof ApiError ? err.message : err instanceof Error ? err.message : "Bulk publish failed")
       setBusy(false)
@@ -187,10 +218,11 @@ export default function BulkDocumentUpload({
           required
         />
         <SelectField
-          label="Show on page"
+          label={pageSectionLabel}
           value={pageSection}
           onChange={setPageSection}
           options={[{ value: "", label: "Not tied to a page" }, ...sections]}
+          helperText={pageSectionHelper}
         />
         <TextField
           label="Group heading (optional)"
@@ -198,6 +230,17 @@ export default function BulkDocumentUpload({
           onChange={setGroupLabel}
           placeholder="AY 2025-26"
         />
+        {(pageSection === "iqac" || pageSection.startsWith("iqac.")) && (
+          <div className="sm:col-span-3">
+            <TextField
+              label="Folder path (optional)"
+              value={folderPath}
+              onChange={setFolderPath}
+              placeholder="AnnualReports/2025-26 or AQAR/2023-24/Criterion1/CSP"
+              helperText="Use / between folder names. Applies the same path to every uploaded document."
+            />
+          </div>
+        )}
       </div>
 
       {/* Drop zone */}
@@ -281,6 +324,8 @@ export default function BulkDocumentUpload({
           </div>
         </div>
       )}
+
+      <UploadDestinationHint drafts={drafts} />
 
       {busy && (
         <div className="space-y-1.5">

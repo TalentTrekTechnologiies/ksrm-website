@@ -70,6 +70,8 @@ ksrm-site-updated.zip
 !fix-media-urls.sql
 !deploy-committees.sql
 !import-library-exam-staff.sql
+!import-nss-activities.sql
+!import-nss-committee.sql
 
 # Media Library uploads - user-uploaded files, served from the backend's own
 # storage root. Reproducible from the running instance, not source.
@@ -87,3 +89,16 @@ deploy-pdfs/
 # They live in the Media Library once uploaded - backend/storage, which is
 # already ignored - so the copies here are a handover folder, not source.
 uploaded-calendars/
+
+# Unscrubbed recording behind the client specimen - never committed.
+scratchpad/demo-raw.json
+
+# The built specimen - regenerate with `npm run demo`, never committed.
+frontend/demo-out/
+ksrmce-specimen.zip
+
+# Tesseract language data, downloaded on demand by the figure-detection OCR pass
+*.traineddata
+
+# Change records written by one-off data scripts (kept on the machine that ran them, for --undo)
+backend/scripts/output/

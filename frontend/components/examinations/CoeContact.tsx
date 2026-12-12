@@ -17,8 +17,11 @@ import { useLiveData } from "@/lib/use-live-data"
 const OFFICE = /examination/i
 
 const FALLBACK = {
-  phones: ["+91 91549 25978", "+91 90321 58604"],
-  emails: ["exams@ksrmce.ac.in"],
+  // Kept in step with the Contact record by hand. One number only since Oct
+  // 2026, at the college's request: the office's own line, which follows the
+  // post.
+  phones: ["+91 91549 25978"],
+  emails: ["ce@ksrmce.ac.in"],
 }
 
 /** "9032158604" -> "+91 90321 58604"; anything already formatted is left alone. */

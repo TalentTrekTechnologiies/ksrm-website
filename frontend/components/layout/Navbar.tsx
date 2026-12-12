@@ -1,10 +1,16 @@
 "use client"
 
 import { mediaFile } from "@/lib/api-base";
-import { useState, useRef, useEffect, useCallback } from "react"
+import { useState, useRef, useEffect, useCallback, useMemo } from "react"
 import Link from "next/link"
 import { usePathname } from "next/navigation"
 import { ChevronDown, Send } from "lucide-react"
+import { getDepartmentsPublic, isAcademicDepartment } from "@/lib/departments-api"
+import { getCommitteesPublic } from "@/lib/committees-api"
+import { useLiveData } from "@/lib/use-live-data"
+import { canonicalDepartmentSlug } from "@/lib/department-slugs"
+import { committeeAnchor } from "@/components/committees/NamedCommittees"
+import { departmentRank } from "@/lib/department-order"
 
 const socialLinks = [
   { Icon: "f", href: "https://facebook.com/ksrmceofficial", label: "Facebook" },
@@ -32,6 +38,13 @@ interface NavItem {
  * Verification, News & Events) collect under "More" - which is an ordinary
  * dropdown, exactly like every other sub-menu here, not a separate panel.
  */
+/**
+ * Polytechnic is last in the college's department list, but it is the Diploma
+ * programme rather than a department record, so it links to the Diploma page -
+ * until a Polytechnic department is created in the CMS, which then replaces it.
+ */
+const POLYTECHNIC_LINK = { label: "Polytechnic", href: "/admissions/diploma" }
+
 const navItems: NavItem[] = [
   { label: "Home", href: "/" },
   {
@@ -39,7 +52,7 @@ const navItems: NavItem[] = [
     href: "/about",
     children: [
       { label: "About KSRMCE", href: "/about#about-ksrmce" },
-      { label: "Vision & Mission", href: "/about#vision" },
+      { label: "Vision & Mission", href: "/about#vision-mission" },
       // Renamed at the college's request. The section it jumps to keeps the
       // trust's full name as its heading; only the menu entry is shorter.
       { label: "Sponsoring Body", href: "/about#charities" },
@@ -63,6 +76,7 @@ const navItems: NavItem[] = [
       // looking for it would actually go. The page itself is unchanged.
       { label: "Strategic Plan", href: "/about#strategic" },
       { label: "Policy Documents", href: "/about#policies" },
+      { label: "List of Committees", href: "/about#committees-list" },
     ],
   },
   {
@@ -73,24 +87,34 @@ const navItems: NavItem[] = [
     // The section itself (components/departments/StudentChapter.tsx) is
     // still part of each department's own page either way; this is only
     // about which menu points at it.
+    // The college's order: CE, CSE, EEE, ECE, ME, H&S, CA, MS, Polytechnic.
+    // The live menu is built from the CMS in the same order (department-order).
     children: [
       { label: "Civil Engineering", href: "/departments/civil" },
       { label: "Computer Science and Engineering", href: "/departments/cse" },
       { label: "Electrical and Electronics Engineering", href: "/departments/eee" },
       { label: "Electronics and Communication Engineering ", href: "/departments/ece" },
-      { label: "Mechanical Engineering", href: "/departments/mechanical" },
+      { label: "Mechanical Engineering", href: "/departments/mech" },
       { label: "Humanities and Sciences", href: "/departments/hs" },
+      { label: "Computer Applications", href: "/departments/bca" },
       { label: "Management Studies (MBA)", href: "/departments/mba" },
+      POLYTECHNIC_LINK,
     ],
   },
   {
     label: "Academics",
     href: "/academics",
     children: [
+      // No entry for an individual programme here. BCA briefly had one, which
+      // was inconsistent: every other programme the college offers - B.Tech,
+      // M.Tech, MBA, Diploma - is reached through Courses & Intake, and the
+      // department itself belongs in the Departments menu, where it is listed
+      // under its full name from the CMS. This menu is page-level sections of
+      // academic administration, not a programme list.
       { label: "Courses & Intake", href: "/academics/courses-intake" },
       { label: "Academic Calendar", href: "/academics/academic-calendar" },
-      { label: "Syllabus", href: "/academics/syllabus" },
-      { label: "Regulations", href: "/academics/regulations" },
+      { label: "Regulations and Syllabi", href: "/academics/syllabus" },
+      { label: "Service Rules", href: "/academics/service-rules" },
     ],
   },
   {
@@ -120,6 +144,7 @@ const navItems: NavItem[] = [
       { label: "Exam Time Tables", href: "/examinations#timetables" },
       { label: "Question Papers", href: "/examinations#question-papers" },
       { label: "Results & Fee Payment", href: "/examinations#results" },
+      { label: "Rules & Regulations", href: "/examinations#rules" },
       { label: "Contact the COE", href: "/examinations#contact" },
     ],
   },
@@ -171,7 +196,7 @@ const navItems: NavItem[] = [
       { label: "  ↳ CSE Student Chapter", href: "/departments/cse#student-chapter" },
       { label: "  ↳ EEE Student Chapter", href: "/departments/eee#student-chapter" },
       { label: "  ↳ ECE Student Chapter", href: "/departments/ece#student-chapter" },
-      { label: "  ↳ Mechanical Student Chapter", href: "/departments/mechanical#student-chapter" },
+      { label: "  ↳ Mechanical Student Chapter", href: "/departments/mech#student-chapter" },
       { label: "  ↳ H&S Student Chapter", href: "/departments/hs#student-chapter" },
       { label: "  ↳ MBA Student Chapter", href: "/departments/mba#student-chapter" },
       // Was here as five hardcoded club names, all linking out to a
@@ -184,19 +209,22 @@ const navItems: NavItem[] = [
   {
     label: "IQAC",
     href: "/iqac",
+    // The college's IQAC outline (2026-10): About IQAC, NAAC and NBA, all
+    // under IQAC. NBA used to sit beside it on the menu row; it moved under it
+    // at the college's request. Each is still a page of its own (/nba is cited
+    // by URL in submissions), only the menu changed.
     children: [
+      { label: "About IQAC", href: "/iqac" },
       { label: "NAAC", href: "/naac" },
+      { label: "NBA", href: "/nba" },
     ],
   },
-  {
-    label: "Mandatory Disclosure",
-    href: "/mandatory-disclosure",
-    children: [
-      { label: "Accreditation", href: "/accreditation" },
-      { label: "UGC Autonomous", href: "/mandatory-disclosure#doc-ugc-autonomous" },
-      { label: "Other Statutory Documents", href: "/mandatory-disclosure#doc-other-statutory-documents" },
-    ],
-  },
+  // Gallery and Careers are on the row itself rather than buried in More:
+  // both are destinations a visitor arrives looking for, unlike the statutory
+  // documents they traded places with, which are consulted deliberately by
+  // people who know to go looking. No children - they are single pages.
+  { label: "Gallery", href: "/gallery" },
+  { label: "Careers", href: "/careers" },
   {
     label: "Contact",
     href: "/contact",
@@ -214,15 +242,86 @@ const navItems: NavItem[] = [
       { label: "IIC", href: "/iic" },
       { label: "EDC", href: "/edc" },
       { label: "Alumni", href: "/alumni" },
-      { label: "Gallery", href: "/gallery" },
-      { label: "Careers", href: "/careers" },
       { label: "Degree Verification", href: "/degree-verification" },
       { label: "News & Events", href: "/news" },
+      // Moved off the top row. Its own sub-links are kept rather than dropped,
+      // so nothing that was reachable before became unreachable.
+      { label: "Committees", href: "/committees" },
+      { label: "Policies", href: "/policies" },
+      // Grouped with the "  ↳ " prefix the About menu already uses, so
+      // twelve entries do not read as one undifferentiated list. Students and
+      // Faculty each have the same three, and the indent is what makes that
+      // legible at a glance.
+      { label: "Students", href: "/students/policies-procedures" },
+      { label: "  ↳ Student Policies & Procedures", href: "/students/policies-procedures" },
+      { label: "  ↳ Student Rules", href: "/students/rules" },
+      { label: "  ↳ Student Data", href: "/students/data" },
+      { label: "Faculty", href: "/faculty/policies-procedures" },
+      { label: "  ↳ Faculty Policies and Procedures", href: "/faculty/policies-procedures" },
+      { label: "  ↳ Faculty Rules", href: "/faculty/rules" },
+      { label: "  ↳ Faculty Data", href: "/faculty/data" },
+      { label: "Mandatory Disclosure", href: "/mandatory-disclosure" },
+      { label: "Accreditation", href: "/accreditation" },
+      { label: "UGC Autonomous", href: "/mandatory-disclosure#doc-ugc-autonomous" },
+      { label: "Other Statutory Documents", href: "/mandatory-disclosure#doc-other-statutory-documents" },
     ],
   },
 ]
 
 export default function Navbar() {
+  // The Departments sub-menu is built from the CMS, not from the list above.
+  //
+  // It used to be a hardcoded array of seven links, so a department created in
+  // the CMS never appeared in the menu however correctly it had been set up -
+  // there was no error to find, because nothing was wrong: the menu simply did
+  // not read from the place the department had been created. This picks new
+  // departments up at page load, with no rebuild.
+  //
+  // useLiveData keeps the last good value on a failed refresh, and the
+  // hardcoded children stay as the fallback, so a CMS outage leaves the menu
+  // exactly as it is today rather than empty.
+  const liveDepartments = useLiveData(
+    () => getDepartmentsPublic().then((all) => all.filter((d) => d.isActive && isAcademicDepartment(d))),
+    [],
+  )
+  const liveCommittees = useLiveData(
+    () => getCommitteesPublic().then((all) => all.filter((c) => c.isActive !== false)),
+    [],
+  )
+
+  const items = useMemo(() => {
+    const departmentChildren = liveDepartments?.length ? [
+      ...liveDepartments.map((d) => ({
+        label: d.name,
+        // The CMS slug is not always the published URL - "mechanical" is only
+        // ever built as "mech". Linking the raw slug opened the homepage.
+        href: `/departments/${canonicalDepartmentSlug(d.slug)}`,
+      })),
+      ...(liveDepartments.some((d) => departmentRank(d.slug) === departmentRank("polytechnic")) ? [] : [POLYTECHNIC_LINK]),
+    ] : null
+    const committeeChildren = liveCommittees?.length
+      ? liveCommittees.map((c) => ({
+          label: `  ↳ ${c.name}`,
+          // A real page, not an anchor. The college cites these in NAAC and
+          // NBA submissions, where a reviewer needs a link that can be
+          // bookmarked and that keeps working when the shared page is
+          // reordered - "/committees/finance-committee", not "#finance".
+          href: `/committees/${committeeAnchor(c.name)}`,
+        }))
+      : []
+
+    return navItems.map((item) => {
+      if (item.label === "Departments" && departmentChildren) return { ...item, children: departmentChildren }
+      if (item.label === "More" && item.children) {
+        const nextChildren = item.children.flatMap((child) =>
+          child.href === "/committees" ? [child, ...committeeChildren] : [child],
+        )
+        return { ...item, children: nextChildren }
+      }
+      return item
+    })
+  }, [liveDepartments, liveCommittees])
+
   const [mobileOpen, setMobileOpen] = useState(false)
   const [hoveredDropdown, setHoveredDropdown] = useState<string | null>(null)
   const [dropdownPos, setDropdownPos] = useState<{ left: number; top: number } | null>(null)
@@ -276,7 +375,9 @@ export default function Navbar() {
   const isActive = (href: string) => href !== "#" && (pathname === href || pathname.startsWith(href + "/"))
 
   return (
-    <div style={{
+    // data-site-navbar: lib/scroll-to-section measures this to stop a section
+    // jump below the menu rather than under it.
+    <div data-site-navbar style={{
       background: "#2B3490",
       position: "sticky",
       top: 0,
@@ -349,7 +450,7 @@ export default function Navbar() {
             scrollBehavior: "smooth",
           }}
         >
-          {navItems.map((item) => {
+          {items.map((item) => {
             const active = isActive(item.href)
             const hasChildren = !!(item.children && item.children.length > 0)
             const isOpen = hoveredDropdown === item.label
@@ -457,7 +558,13 @@ export default function Navbar() {
 
       {/* Dropdown menu — fixed-position so it escapes the scroll row's clip */}
       {(() => {
-        const item = navItems.find((i) => i.label === hoveredDropdown && i.children && i.children.length)
+        // `items`, NOT navItems. The desktop panel is rendered here, apart
+        // from the row that triggers it, and it was looking the entry up in
+        // the hardcoded array - so the CMS-driven Departments list reached the
+        // mobile drawer (which maps `items`) but never this panel. On a laptop
+        // the menu simply did not change, which is how a department created in
+        // the CMS still appeared to be missing after a correct deploy.
+        const item = items.find((i) => i.label === hoveredDropdown && i.children && i.children.length)
         if (!item || !dropdownPos) return null
         return (
           <div
@@ -490,7 +597,7 @@ export default function Navbar() {
           >
             {item.children?.map((child) => (
               <Link
-                key={child.href}
+                key={`${child.label}|${child.href}`}
                 href={child.href}
                 className="nav-drop-item"
                 onClick={() => setHoveredDropdown(null)}
@@ -543,7 +650,7 @@ export default function Navbar() {
           maxHeight: "75vh",
           overflowY: "auto",
         }}>
-          {navItems.map((item) => {
+          {items.map((item) => {
             const hasChildren = !!(item.children && item.children.length > 0)
             const isExpanded = expandedMobile === item.label
             const active = isActive(item.href)
@@ -551,30 +658,68 @@ export default function Navbar() {
             if (hasChildren) {
               return (
                 <div key={item.label}>
+                  {/*
+                    The label is a LINK; only the chevron toggles the submenu.
+
+                    This whole row used to be one div whose sole action was
+                    expanding the children, so on a phone a parent page could
+                    not be opened at all - tapping "IQAC" revealed NAAC and
+                    there was no way to reach /iqac itself. That applied to
+                    every parent with children: About, Departments, Academics,
+                    Admissions, Examinations, Placements, Campus Life, Contact.
+
+                    Splitting them gives both actions a target of their own,
+                    which is the standard mobile pattern. The chevron keeps a
+                    44px-wide hit area so it stays comfortably tappable.
+                  */}
                   <div
                     style={{
                       display: "flex",
-                      alignItems: "center",
+                      alignItems: "stretch",
                       justifyContent: "space-between",
-                      padding: "13px 14px",
-                      fontSize: "15px",
-                      fontWeight: 600,
                       borderBottom: "1px solid rgba(255,255,255,0.08)",
-                      fontFamily: "'Rajdhani', sans-serif",
-                      color: active ? "#FFE619" : "#fff",
-                      cursor: "pointer",
                       background: isExpanded ? "rgba(255,230,25,0.1)" : "transparent",
                     }}
-                    onClick={() => setExpandedMobile(isExpanded ? null : item.label)}
                   >
-                    <span>{item.label}</span>
-                    <ChevronDown size={15} style={{ transition: "transform 0.2s", transform: isExpanded ? "rotate(180deg)" : "none" }} />
+                    <Link
+                      href={item.href}
+                      onClick={() => setMobileOpen(false)}
+                      style={{
+                        flex: 1,
+                        padding: "13px 14px",
+                        fontSize: "15px",
+                        fontWeight: 600,
+                        fontFamily: "'Rajdhani', sans-serif",
+                        color: active ? "#FFE619" : "#fff",
+                        textDecoration: "none",
+                      }}
+                    >
+                      {item.label}
+                    </Link>
+                    <button
+                      type="button"
+                      aria-label={`${isExpanded ? "Hide" : "Show"} ${item.label} submenu`}
+                      aria-expanded={isExpanded}
+                      onClick={() => setExpandedMobile(isExpanded ? null : item.label)}
+                      style={{
+                        width: "44px",
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        background: "transparent",
+                        border: "none",
+                        color: active ? "#FFE619" : "#fff",
+                        cursor: "pointer",
+                      }}
+                    >
+                      <ChevronDown size={15} style={{ transition: "transform 0.2s", transform: isExpanded ? "rotate(180deg)" : "none" }} />
+                    </button>
                   </div>
                   {isExpanded && (
                     <div style={{ background: "rgba(255,255,255,0.05)" }}>
                       {item.children?.map((child) => (
                         <Link
-                          key={child.href}
+                          key={`${child.label}|${child.href}`}
                           href={child.href}
                           target={child.href.startsWith("http") ? "_blank" : undefined}
                           rel={child.href.startsWith("http") ? "noopener noreferrer" : undefined}

@@ -1,4 +1,13 @@
-import { IsBoolean, IsEnum, IsInt, IsOptional, IsString, MaxLength, Min } from 'class-validator';
+import {
+  IsBoolean,
+  IsEnum,
+  IsInt,
+  IsOptional,
+  IsString,
+  Matches,
+  MaxLength,
+  Min,
+} from 'class-validator';
 import { DownloadCategory } from '@prisma/client';
 
 export class CreateDownloadDto {
@@ -26,6 +35,35 @@ export class CreateDownloadDto {
   @IsString()
   @MaxLength(80)
   groupLabel?: string;
+
+  // Relative logical path, not a filesystem path; used for nested IQAC
+  // document folders such as "AQAR/2023-24/Criterion1/CSP".
+  @IsOptional()
+  @IsString()
+  @MaxLength(240)
+  @Matches(/^(?!.*(?:^|\/)\.{1,2}(?:\/|$))[^/\\]+(?:\/[^/\\]+)*$/)
+  folderPath?: string | null;
+
+  // Academic year this document belongs to, as "AY 2026-27". Previous years
+  // fold away on the public pages; null means "not year-specific" and always
+  // shows.
+  @IsOptional()
+  @IsString()
+  @MaxLength(20)
+  academicYear?: string;
+
+  // Which regulation on Academics -> Syllabus this belongs to, and the branch
+  // it is for. Set by the Syllabus screen, which asks for both; left unset by
+  // the general Downloads form, where the title matching still applies.
+  @IsOptional()
+  @IsInt()
+  syllabusRegulationId?: number | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  syllabusBranch?: string | null;
+
 
   @IsString()
   fileUrl: string;

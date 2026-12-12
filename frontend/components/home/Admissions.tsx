@@ -7,6 +7,7 @@ import {
   getSectionPublic,
   getAdmissionProgramsPublic,
   AdmissionsContent,
+  AdmissionsPoster,
   AdmissionProgram,
 } from "@/lib/homepage-api"
 import { useLiveData } from "@/lib/use-live-data"
@@ -19,6 +20,12 @@ const fadeUp = {
   visible: { opacity: 1, y: 0, transition: { duration: 0.6, ease: EASE } },
 }
 
+/** The poster shipped with the build, used until the CMS carries one. */
+const FALLBACK_POSTER: AdmissionsPoster = {
+  url: "/admissions-2026-poster.webp",
+  alt: "K.S.R.M. College of Engineering - Admissions Open 2026-27",
+}
+
 const FALLBACK_ADMISSIONS: AdmissionsContent = {
   badge: `ADMISSIONS ${formatAcademicYearShort()}`,
   heading: "Begin Your Engineering Journey",
@@ -28,48 +35,9 @@ const FALLBACK_ADMISSIONS: AdmissionsContent = {
     { display: "+91-8143731980", href: "tel:+918143731980" },
   ],
   helplineEmail: "ksrmcengg@yahoo.co.in",
+  poster: FALLBACK_POSTER,
 }
 
-const FALLBACK_PROGRAMS: AdmissionProgram[] = [
-  {
-    id: -1,
-    section: "homepage_admission_programs",
-    icon: "B.Tech Programmes",
-    imageUrl: "/b-tech-banner.webp",
-    mediaId: null,
-    title: "B.Tech Engineering",
-    description: "750+ Seats | 8 Branches | 4 Years",
-    tags: ["CSE", "ECE", "EEE", "CIVIL", "MECH", "AI&ML", "DS", "AIML"],
-    linkUrl: "/admissions/ug",
-    linkText: "View UG Courses",
-    sortOrder: 0,
-    isActive: true,
-    createdAt: "",
-    updatedAt: "",
-    deletedAt: null,
-    deletedBy: null,
-    version: 1,
-  },
-  {
-    id: -2,
-    section: "homepage_admission_programs",
-    icon: "Diploma / Polytechnic",
-    imageUrl: "/diploma-banner.webp",
-    mediaId: null,
-    title: "Diploma Programmes",
-    description: "Lateral Entry Available | 3 Years | EAPCET Eligible",
-    tags: ["Civil", "Mechanical", "ECE", "EEE", "CSE"],
-    linkUrl: "/admissions/diploma",
-    linkText: "View Diploma Courses",
-    sortOrder: 1,
-    isActive: true,
-    createdAt: "",
-    updatedAt: "",
-    deletedAt: null,
-    deletedBy: null,
-    version: 1,
-  },
-]
 
 interface AdmissionsState {
   admissions: AdmissionsContent
@@ -112,6 +80,24 @@ function normalizeProgram(program: AdmissionProgram): AdmissionProgram {
   }
 }
 
+/**
+ * The poster to show: the one in the CMS, else the one in the build.
+ *
+ * A saved record from before the field existed has no poster at all, so the
+ * section would otherwise open on a blank card the first time anyone edits
+ * anything else on it.
+ */
+function normalizePoster(poster: AdmissionsPoster | null | undefined): AdmissionsPoster {
+  const url = resolveFileUrl(poster?.url?.trim() || "")
+  if (!url) return FALLBACK_POSTER
+
+  return {
+    url,
+    alt: poster?.alt?.trim() || FALLBACK_POSTER.alt,
+    href: resolveFileUrl(poster?.href?.trim() || "") || url,
+  }
+}
+
 function normalizeAdmissions(content: AdmissionsContent | null | undefined): AdmissionsContent {
   if (!content) return FALLBACK_ADMISSIONS
 
@@ -121,6 +107,7 @@ function normalizeAdmissions(content: AdmissionsContent | null | undefined): Adm
     subtitle: content.subtitle?.trim() || FALLBACK_ADMISSIONS.subtitle,
     helplinePhones: content.helplinePhones?.length ? content.helplinePhones : FALLBACK_ADMISSIONS.helplinePhones,
     helplineEmail: content.helplineEmail?.trim() || FALLBACK_ADMISSIONS.helplineEmail,
+    poster: normalizePoster(content.poster),
   }
 }
 
@@ -135,7 +122,10 @@ async function fetchAdmissions(): Promise<AdmissionsState> {
   ])
   return {
     admissions: normalizeAdmissions(section?.content),
-    programs: programsList.length > 0 ? programsList.map(normalizeProgram) : FALLBACK_PROGRAMS,
+    // Only the programmes the CMS publishes; the built-in list used to fill
+    // in whenever it was empty or still loading, so a removed programme
+    // kept reappearing.
+    programs: programsList.map(normalizeProgram),
   }
 }
 
@@ -146,7 +136,8 @@ export default function Admissions({
 }) {
   const live = useLiveData(fetchAdmissions, [], { skip: !!previewData })
   const admissions = previewData?.admissions ?? live?.admissions ?? FALLBACK_ADMISSIONS
-  const programs = previewData?.programs ?? live?.programs ?? FALLBACK_PROGRAMS
+  const programs = previewData?.programs ?? live?.programs ?? []
+  const poster = normalizePoster(admissions.poster)
 
   return (
     <section
@@ -191,19 +182,45 @@ export default function Admissions({
           margin: 0;
         }
 
+        /* One row, always.
+           This used to be a three-column grid, so the fourth programme the
+           college added started a second row, the fifth a third, and the
+           homepage grew by 400px every time someone uploaded a card. Laying
+           the cards out along a single scrolling row means the section is the
+           same height with three programmes or thirty - the row scrolls
+           sideways instead of the page growing downwards.
+           minmax(300px, 1fr): while the cards fit they share the width evenly
+           and nothing scrolls, which is what it looks like today. */
         .admissions-grid {
           display: grid;
-          grid-template-columns: repeat(3, 1fr);
+          grid-auto-flow: column;
+          grid-auto-columns: minmax(300px, 1fr);
           gap: 28px;
           max-width: 1760px;
           margin: 0 auto;
           align-items: stretch;
-          padding: 0 16px;
+          /* Vertical padding, because overflow clips at the padding box and
+             the cards lift and cast a shadow on hover. */
+          padding: 14px 16px 18px;
+          overflow-x: auto;
+          overflow-y: hidden;
+          scroll-snap-type: x proximity;
+          scrollbar-width: thin;
+          /* Keeps a sideways swipe in the row instead of turning into the
+             browser's back gesture. */
+          overscroll-behavior-x: contain;
         }
+
+        .admissions-grid > * { scroll-snap-align: start; }
 
         .admissions-poster-card {
           display: block;
-          height: 480px;
+          position: relative;
+          /* One height for every card in the row, poster included, so the
+             section is a predictable band rather than as tall as whatever was
+             uploaded. */
+          height: 340px;
+          background: #eef1f6;
           border-radius: 16px;
           overflow: hidden;
           box-shadow: 0 6px 24px rgba(0, 0, 0, 0.10);
@@ -216,42 +233,90 @@ export default function Admissions({
           box-shadow: 0 14px 36px rgba(43, 52, 144, 0.18);
         }
 
+        /* The poster is a notice, not a decoration: cropping it to fill the
+           card cut the heading off "SPOT ADMISSIONS 2026-27" and sliced the
+           body text mid-sentence. Contain shows whatever was uploaded whole,
+           whichever shape it is. */
+        /* Absolute so the poster fills the card without setting its height:
+           a portrait poster would otherwise make the whole section as tall as
+           itself. It is shown whole inside whatever space the row has. */
         .admissions-poster-card img {
+          position: absolute;
+          inset: 0;
           width: 100%;
           height: 100%;
-          object-fit: cover;
-          object-position: center top;
+          object-fit: contain;
           display: block;
         }
 
+        /* A programme card is its poster. The blue panel used to sit below the
+           image, which made every card twice as tall as it needed to be and
+           left the image squeezed into a strip at the top. It is now an
+           overlay: the card shows the poster, and the details appear over it
+           on hover. */
         .admissions-card {
-          background: #ffffff;
+          position: relative;
+          background: #eef1f6;
           border-radius: 16px;
           overflow: hidden;
           box-shadow: 0 6px 24px rgba(0, 0, 0, 0.10);
-          display: flex;
-          flex-direction: column;
           width: 100%;
-          height: 480px;
+          height: 340px;
+          transition: transform 0.3s ease, box-shadow 0.3s ease;
+        }
+
+        .admissions-card:hover {
+          transform: translateY(-4px);
+          box-shadow: 0 14px 36px rgba(43, 52, 144, 0.18);
         }
 
         .admissions-card-image {
+          position: absolute;
+          inset: 0;
           width: 100%;
-          height: 220px;
-          object-fit: cover;
-          object-position: center top;
+          height: 100%;
+          object-fit: contain;
           display: block;
-          background: #f0f0f0;
-          flex-shrink: 0;
         }
 
         .admissions-card-panel {
-          background: linear-gradient(135deg, #2B3490 0%, #1e2570 100%);
+          position: absolute;
+          inset: 0;
+          background: linear-gradient(135deg, rgba(43, 52, 144, 0.95) 0%, rgba(30, 37, 112, 0.97) 100%);
           padding: 20px 24px;
-          flex: 1;
           display: flex;
           flex-direction: column;
           justify-content: space-between;
+          opacity: 0;
+          transition: opacity 0.25s ease;
+        }
+
+        /* Only where there is a cursor to hover with. focus-within matters as
+           much as hover: the button inside is a real link, and hiding it
+           behind a pointer would put it out of reach of the keyboard. */
+        @media (hover: hover) and (pointer: fine) {
+          .admissions-card:hover .admissions-card-panel,
+          .admissions-card:focus-within .admissions-card-panel { opacity: 1; }
+        }
+
+        /* A touch screen has no hover, so the details cannot be hidden behind
+           one. They sit in a strip along the bottom instead, over a gradient,
+           leaving most of the poster visible. */
+        @media (hover: none) {
+          .admissions-card-panel {
+            opacity: 1;
+            inset: auto 0 0 0;
+            padding-top: 48px;
+            background: linear-gradient(180deg, rgba(20, 26, 74, 0) 0%, rgba(20, 26, 74, 0.93) 42%);
+          }
+          /* Scoped through the card, because the unqualified
+             .admissions-branches rule is defined further down this stylesheet
+             and would otherwise win on source order and put the chips back. */
+          .admissions-card .admissions-branches { display: none; }
+          /* The label repeats the title, and on a strip every line costs
+             poster. Title, one info line and the button are enough. */
+          .admissions-card .admissions-card-label { display: none; }
+          .admissions-card .admissions-card-panel { padding: 36px 18px 16px; }
         }
 
         .admissions-card-label {
@@ -383,26 +448,20 @@ export default function Admissions({
         }
 
         @media (max-width: 1024px) {
+          /* Still one row - a card at a time, swiped, with the next one
+             peeking so it is obvious there is more. */
           .admissions-grid {
-            grid-template-columns: 1fr;
-            gap: 22px;
-            justify-items: center;
+            grid-auto-columns: minmax(260px, 78vw);
+            gap: 18px;
+            scroll-snap-type: x mandatory;
           }
-          .admissions-poster-card {
-            height: auto;
-            width: 100%;
-            max-width: 460px;
-          }
-          .admissions-poster-card img { height: auto; }
-          .admissions-card {
-            height: auto;
-            max-width: 460px;
-          }
+          .admissions-poster-card { height: 320px; }
+          .admissions-card { height: 320px; }
         }
 
         @media (max-width: 768px) {
           .admissions-heading { font-size: clamp(19px, 5.1vw, 32px); }
-          .admissions-card-image { height: 200px; }
+          .admissions-card-image { height: 150px; }
           .admissions-card-panel { padding: 18px 20px; }
         }
       `}</style>
@@ -424,18 +483,14 @@ export default function Admissions({
         {/* CARDS GRID — poster + programme cards, all three side by side */}
         <div className="admissions-grid">
           <a
-            href="/admissions-2026-poster.webp"
+            href={poster.href || poster.url}
             target="_blank"
             rel="noopener noreferrer"
-            title="View full Admissions 2026-27 details"
+            title={poster.alt}
             className="admissions-poster-card"
           >
-            {/* eslint-disable-next-line @next/next/no-img-element -- static admissions poster */}
-            <img
-              src="/admissions-2026-poster.webp"
-              alt="K.S.R.M. College of Engineering — Admissions Open 2026-27"
-              loading="lazy"
-            />
+            {/* eslint-disable-next-line @next/next/no-img-element -- CMS-supplied poster */}
+            <img src={poster.url} alt={poster.alt} loading="lazy" />
           </a>
           {programs.map((program) => (
             <div key={program.id}>

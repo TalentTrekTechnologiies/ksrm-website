@@ -1,7 +1,9 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { resolveFileUrl } from "@/lib/api-base";
+import { scrollToSection } from "@/lib/scroll-to-section";
+import LiteYouTube, { youtubeId } from "@/components/ui/LiteYouTube";
+import { resolveFileUrl, thumbProps } from "@/lib/api-base";
 import type { Department, FacultyMember } from "@/types/department";
 import { getDepartmentsPublic } from "@/lib/departments-api";
 import { getFacultyPublic, Faculty } from "@/lib/faculty-api";
@@ -20,6 +22,7 @@ import { getPublicSiteSettings } from "@/lib/site-settings-api";
 import { useLiveData, DEFAULT_POLL_INTERVAL_MS } from "@/lib/use-live-data";
 import BoardOfStudies from "@/components/departments/BoardOfStudies";
 import StudentChapter from "@/components/departments/StudentChapter";
+import { onContentChange } from "@/lib/content-version-store";
 
 const NAV_ITEMS = [
   { id: "about", label: "About" },
@@ -119,6 +122,10 @@ export default function DepartmentPage({ department: fallbackDepartment }: { dep
   const [contacts, setContacts] = useState<ContactChannel[]>([]);
   const [statistics, setStatistics] = useState<SiteStatistic[]>([]);
   const [visibility, setVisibility] = useState<Record<string, boolean>>({});
+  // Whether the display-settings request has SETTLED - fulfilled or rejected,
+  // not merely started. Toggleable sections stay unrendered until it has, so a
+  // section switched off in the CMS is never shown first and pulled away.
+  const [visibilityReady, setVisibilityReady] = useState(false);
   const [resolvedDepartmentId, setResolvedDepartmentId] = useState<number | null>(null);
   // Global switch (Site Settings -> Department Pages), not per-department: one
   // flip changes every department. Polled rather than fetched once, so flipping
@@ -254,19 +261,18 @@ export default function DepartmentPage({ department: fallbackDepartment }: { dep
         }))
       }
 
+      // Once a department has outcomes in the CMS, the CMS is the whole
+      // answer for all three lists. Each list used to fall back to the
+      // built-in one on its own, so a department whose PEOs were deleted in
+      // the CMS (Mechanical) went on showing the old built-in PEOs, which no
+      // one could then edit or remove. An empty list now hides its section.
       if (outcomesRes.status === "fulfilled" && outcomesRes.value.length > 0) {
         const outcomes = outcomesRes.value
         setDepartment((prev) => ({
           ...prev,
-          peos: outcomes.filter((o) => o.type === "PEO").length > 0
-            ? outcomes.filter((o) => o.type === "PEO").map((o) => ({ code: o.code, text: o.text }))
-            : prev.peos,
-          pos: outcomes.filter((o) => o.type === "PO").length > 0
-            ? outcomes.filter((o) => o.type === "PO").map((o) => ({ code: o.code, title: o.title ?? "", text: o.text }))
-            : prev.pos,
-          psos: outcomes.filter((o) => o.type === "PSO").length > 0
-            ? outcomes.filter((o) => o.type === "PSO").map((o) => ({ code: o.code, text: o.text }))
-            : prev.psos,
+          peos: outcomes.filter((o) => o.type === "PEO").map((o) => ({ code: o.code, text: o.text })),
+          pos: outcomes.filter((o) => o.type === "PO").map((o) => ({ code: o.code, title: o.title ?? "", text: o.text })),
+          psos: outcomes.filter((o) => o.type === "PSO").map((o) => ({ code: o.code, text: o.text })),
         }))
       }
 
@@ -295,6 +301,10 @@ export default function DepartmentPage({ department: fallbackDepartment }: { dep
       if (contactRes.status === "fulfilled") setContacts(contactRes.value)
       if (statisticsRes.status === "fulfilled") setStatistics(statisticsRes.value)
       if (visibilityRes.status === "fulfilled") setVisibility(visibilityRes.value)
+      // Set even when the request failed: `visibility` then stays empty and
+      // every section falls back to visible, so an API outage degrades to
+      // "shows everything" rather than a blank department page.
+      setVisibilityReady(true)
     }
 
     // Re-run the whole load on an interval, not just once on mount: an edit
@@ -302,21 +312,33 @@ export default function DepartmentPage({ department: fallbackDepartment }: { dep
     // then shows up on an already-open page without a refresh. Same env-aware
     // cadence as the homepage's live sections - 2s dev / 30s prod.
     load()
+    // And at once when anything is saved in the CMS - the signal the rest of
+    // the site already listens to. Without it this page only re-checked on
+    // its own timer (2 minutes in production), so an edited PEO looked unsaved
+    // until the page was reloaded.
+    const unsubscribe = onContentChange(load)
     const interval = setInterval(load, DEFAULT_POLL_INTERVAL_MS)
     return () => {
       cancelled = true
+      unsubscribe()
       clearInterval(interval)
     }
   }, [fallbackDepartment])
 
   // Absence of a key means "visible" by default - matches the backend
   // catalog's default (see DEPARTMENT_DISPLAY_SETTINGS_CATALOG).
-  const isVisible = (key: string) => visibility[key] !== false
+  //
+  // Gated on visibilityReady because this is a static export: the page's HTML
+  // is prerendered with no settings at all, and they only arrive from the API
+  // once JS runs. Without the gate every section rendered immediately and a
+  // section toggled off in the CMS stayed on screen for the whole of that
+  // window - and permanently if the request never completed.
+  const isVisible = (key: string) => visibilityReady && visibility[key] !== false
 
   const scrollTo = (id: string) => {
     setActiveTab(id);
-    const el = document.getElementById(id);
-    if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
+    // Measures the menu and the (now wrapping) section bar at click time.
+    scrollToSection(id);
   };
 
   return (
@@ -387,21 +409,28 @@ export default function DepartmentPage({ department: fallbackDepartment }: { dep
           text-shadow: 0 2px 8px rgba(0,0,0,0.6);
         }
 
+        /* Section buttons wrap onto a second line instead of scrolling
+           sideways behind a hidden scrollbar, so every section is in view. */
         .dept-sticky-nav {
           position: sticky;
           top: 48px;
           background: #fff;
           border-bottom: 1px solid #eef0f3;
           z-index: 100;
-          overflow-x: auto;
-          scrollbar-width: none;
         }
-        .dept-sticky-nav::-webkit-scrollbar { display: none; }
         .dept-nav-container {
           display: flex;
+          flex-wrap: wrap;
+          justify-content: center;
           gap: 8px;
           padding: 12px 5%;
-          min-width: max-content;
+        }
+        /* Several lines deep on a phone - scrolls away rather than staying
+           pinned over the content. */
+        @media (max-width: 900px) { .dept-sticky-nav { top: 56px; } }
+        @media (max-width: 768px) {
+          .dept-sticky-nav { position: static; }
+          .dept-nav-pill { padding: 7px 12px; font-size: 14px; }
         }
         .dept-nav-pill {
           padding: 10px 18px;
@@ -839,7 +868,7 @@ export default function DepartmentPage({ department: fallbackDepartment }: { dep
         </section>
 
         {/* STICKY NAV */}
-        <div className="dept-sticky-nav">
+        <div className="dept-sticky-nav" data-section-tabs>
           <div className="dept-nav-container">
             {NAV_ITEMS.map((item) => (
               <button
@@ -852,6 +881,14 @@ export default function DepartmentPage({ department: fallbackDepartment }: { dep
             ))}
           </div>
         </div>
+
+        {/* Until the department has loaded, a screen of empty space under the
+            tab bar. Without it the first paint was the banner, the tabs, an
+            empty outcomes box and the footer; the content then arrived above
+            them and shoved them off-screen - the largest layout shift on the
+            site (CLS 0.7-1.0 on department pages). Content now fills in below
+            the fold, where nothing visible moves. */}
+        {!visibilityReady && <div aria-busy="true" style={{ minHeight: "100vh" }} />}
 
         {/* ABOUT */}
         {isVisible("about.showSection") && (
@@ -876,7 +913,7 @@ export default function DepartmentPage({ department: fallbackDepartment }: { dep
                   muted
                   loop
                 >
-                  <source src={department.aboutVideo} type="video/mp4" />
+                  <source src={resolveFileUrl(department.aboutVideo)} type="video/mp4" />
                   Your browser does not support the video tag.
                 </video>
               )}
@@ -993,8 +1030,10 @@ export default function DepartmentPage({ department: fallbackDepartment }: { dep
                   display: "flex", alignItems: "center", justifyContent: "center", position: "relative",
                 }}>
                   {department.hod.photo ? (
+                    // Media Library photos are stored as "/api/media/..." and
+                    // must be resolved against the API base - see FacultyGrid.
                     // eslint-disable-next-line @next/next/no-img-element
-                    <img src={department.hod.photo} alt={department.hod.name} loading="lazy"
+                    <img {...thumbProps(department.hod.photo)} alt={department.hod.name} loading="lazy" decoding="async"
                       style={{ width: "100%", height: "100%", objectFit: "cover", objectPosition: "center top" }} />
                   ) : null}
                 </div>
@@ -1126,8 +1165,19 @@ export default function DepartmentPage({ department: fallbackDepartment }: { dep
               {department.labs.map((lab, i) => (
                 <div className="dept-lab-card" key={i}>
                   <div className="dept-lab-img">
+                    {/* Hide the frame rather than show a broken-image icon.
+                        Some lab photos referenced in data/departments/*.ts were
+                        never uploaded (CSE lists /Labs/CSE/1-10 but only 1-4
+                        exist), so those tiles rendered as broken images on a
+                        public page. The lab's name and description still show;
+                        only the missing picture is dropped. */}
                     {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img src={lab.imageUrl} alt={lab.name} loading="lazy" />
+                    <img
+                      {...thumbProps(lab.imageUrl, "MEDIUM", (el) => { el.style.display = "none" })}
+                      alt={lab.name}
+                      loading="lazy"
+                      decoding="async"
+                    />
                   </div>
                   <div className="dept-lab-body">
                     <h3>{lab.name}</h3>
@@ -1149,17 +1199,22 @@ export default function DepartmentPage({ department: fallbackDepartment }: { dep
             with this department picked. Renders nothing until one exists, so
             every department has the section available without any of them
             being forced to show an empty one. */}
-        <BoardOfStudies departmentId={resolvedDepartmentId} />
+        {/* Both wait for visibilityReady like every section around them. They
+            load on their own and used to arrive first, rendering near the top
+            of an otherwise empty page - then the rest of the department was
+            inserted above them and they jumped ~600px down. On the live site
+            that made department pages the jumpiest on the site. */}
+        {visibilityReady && <BoardOfStudies departmentId={resolvedDepartmentId} />}
 
         {/* Student Chapter - Admin -> Committees (type "Student Chapter",
             this department) for the roster, the department workspace for its
             events and documents. */}
-        <StudentChapter departmentId={resolvedDepartmentId} />
+        {visibilityReady && <StudentChapter departmentId={resolvedDepartmentId} />}
 
         {/* OUTCOMES: PEOs / PSOs / POs */}
         <section id="outcomes" style={{ padding: "72px 0", background: "#f7f8fa" }}>
           <div className="responsive-container">
-            {isVisible("peo.showSection") && (
+            {isVisible("peo.showSection") && department.peos.length > 0 && (
             <div style={{ marginBottom: 56 }}>
               <h2 className="dept-section-title-sm">Programme Educational Objectives (PEOs)</h2>
               <div className="dept-outcomes-grid">
@@ -1175,7 +1230,7 @@ export default function DepartmentPage({ department: fallbackDepartment }: { dep
             </div>
             )}
 
-            {isVisible("pso.showSection") && (
+            {isVisible("pso.showSection") && department.psos.length > 0 && (
             <div style={{ marginBottom: 56 }}>
               <h2 className="dept-section-title-sm">Programme Specific Outcomes (PSOs)</h2>
               <div className="dept-outcomes-grid">
@@ -1191,7 +1246,7 @@ export default function DepartmentPage({ department: fallbackDepartment }: { dep
             </div>
             )}
 
-            {isVisible("po.showSection") && (
+            {isVisible("po.showSection") && department.pos.length > 0 && (
             <div>
               <h2 className="dept-section-title-sm">Programme Outcomes (POs) - NBA Standards</h2>
               <div className="dept-pos-grid">
@@ -1278,7 +1333,7 @@ export default function DepartmentPage({ department: fallbackDepartment }: { dep
                 {department.gallery!.map((url, i) => (
                   <div className="dept-lab-img" key={i} style={{ borderRadius: 12 }}>
                     {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img src={url} alt="" loading="lazy" />
+                    <img {...thumbProps(url)} alt="" loading="lazy" decoding="async" />
                   </div>
                 ))}
               </div>
@@ -1294,14 +1349,14 @@ export default function DepartmentPage({ department: fallbackDepartment }: { dep
               <div className="dept-labs-grid">
                 {videos.map((v) => (
                   <div key={v.id} className="dept-lab-card">
-                    <div style={{ position: "relative", width: "100%", aspectRatio: "16/9" }}>
-                      <iframe
-                        src={v.youtubeUrl}
-                        title={v.title}
-                        style={{ width: "100%", height: "100%", border: 0 }}
-                        allowFullScreen
-                      />
-                    </div>
+                    {/* YouTube as a click-to-play thumbnail; anything else (an
+                        uploaded file) in a plain player - an mp4 inside an
+                        iframe was never a video player. */}
+                    {youtubeId(v.youtubeUrl) ? (
+                      <LiteYouTube url={v.youtubeUrl} title={v.title} />
+                    ) : (
+                      <video src={resolveFileUrl(v.youtubeUrl)} controls playsInline preload="metadata" style={{ width: "100%", aspectRatio: "16 / 9", display: "block", background: "#000" }} />
+                    )}
                     <div className="dept-lab-body">
                       <h3>{v.title}</h3>
                     </div>
@@ -1345,10 +1400,10 @@ export default function DepartmentPage({ department: fallbackDepartment }: { dep
                       {isImage && (
                         // eslint-disable-next-line @next/next/no-img-element -- CMS-supplied URL
                         <img
-                          src={resolveFileUrl(d.fileUrl)}
+                          {...thumbProps(d.fileUrl)}
                           alt={d.title}
                           loading="lazy"
-                          style={{ width: "100%", aspectRatio: "16 / 10", objectFit: "cover", borderRadius: 6, marginBottom: 4 }}
+                          style={{ width: "100%", aspectRatio: "16 / 10", objectFit: "contain", background: "#eef1f6", borderRadius: 6, marginBottom: 4 }}
                         />
                       )}
                       <h3 style={{ fontFamily: "'Rajdhani', sans-serif", fontSize: 16, fontWeight: 700, color: "#1a1a2e", margin: 0 }}>

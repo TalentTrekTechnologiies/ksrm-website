@@ -8,6 +8,8 @@ import { getPublicSiteSettings } from "@/lib/site-settings-api"
 import { useLiveData } from "@/lib/use-live-data"
 import { getContactChannelsPublic, ContactChannel } from "@/lib/contact-channels-api"
 import { getDepartmentProgrammesPublic, DepartmentProgramme } from "@/lib/department-programmes-api"
+import { canonicalDepartmentSlug } from "@/lib/department-slugs"
+import LazyMapEmbed from "@/components/layout/LazyMapEmbed"
 
 /**
  * Site Settings override the built-in defaults below, but only when actually
@@ -83,10 +85,24 @@ function useProgrammeColumns() {
     const forLevel = (rows ?? []).filter((r) => r.level === level)
     if (forLevel.length === 0) return fallback
     const labels = labelsFor(forLevel.map((r) => r.name))
-    return forLevel.map((r, i) => ({
-      label: labels[i],
-      href: r.department?.slug ? `/departments/${r.department.slug}` : "/academics/courses-intake",
-    }))
+
+    // Deduplicated on the label the reader actually sees, not on the record.
+    // Two programme records can shorten to the same footer entry - the college
+    // lists CSE and its specialisations separately, and the abbreviation that
+    // makes them fit a 200px column is what collapses them - so the footer
+    // showed the same line twice with no way to tell which was which.
+    const seen = new Set<string>()
+    return forLevel
+      .map((r, i) => ({
+        label: labels[i],
+        href: r.department?.slug ? `/departments/${canonicalDepartmentSlug(r.department.slug)}` : "/academics/courses-intake",
+      }))
+      .filter((entry) => {
+        const key = entry.label.toLowerCase().replace(/[^a-z0-9]/g, "")
+        if (seen.has(key)) return false
+        seen.add(key)
+        return true
+      })
   }
 
   return {
@@ -128,7 +144,7 @@ function useFooterContact() {
   }
 }
 
-type SvgIconProps = { size?: number; color?: string }
+type SvgIconProps = { size?: number; color?: string; strokeWidth?: number }
 
 const IconFacebook = ({ size = 18, color = "currentColor" }: SvgIconProps) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill={color} xmlns="http://www.w3.org/2000/svg">
@@ -232,7 +248,7 @@ const colVariants = {
 
 function ColHeading({ children }: { children: React.ReactNode }) {
   return (
-    <div style={{ marginBottom: "18px", lineHeight: 1.2 }}>
+    <div style={{ marginBottom: "12px", lineHeight: 1.2 }}>
       <div style={{ fontFamily: "'Rajdhani', sans-serif", fontSize: "19px", fontWeight: 700, color: "#ffffff", marginBottom: "8px", letterSpacing: "0.6px", textTransform: "uppercase" }}>
         {children}
       </div>
@@ -250,8 +266,11 @@ function NavLink({ href, label }: { href: string; label: string }) {
       onMouseLeave={() => setHovered(false)}
       style={{
         display: "flex", alignItems: "center", gap: "5px",
-        padding: "7px 0",
-        lineHeight: 1.4,
+        // 4px, not 7. At nine entries the UG column ran ~90px taller than the
+        // others, and since the grid rows are as tall as their tallest cell,
+        // every neighbouring column gained that much dead space beneath it.
+        padding: "4px 0",
+        lineHeight: 1.35,
         color: hovered ? "#FFE619" : "rgba(255,255,255,0.72)",
         fontSize: "15.5px",
         textDecoration: "none",
@@ -292,7 +311,7 @@ function SocialBtn({ Icon, href }: { Icon: (props: SvgIconProps) => React.ReactE
         flexShrink: 0,
       }}
     >
-      <Icon size={18} color={hovered ? "#1e2570" : "#ffffff"} {...({ strokeWidth: 1.8 } as any)} />
+      <Icon size={18} color={hovered ? "#1e2570" : "#ffffff"} strokeWidth={1.8} />
     </a>
   )
 }
@@ -332,7 +351,9 @@ export default function Footer() {
         .footer-links {
           display: grid;
           grid-template-columns: repeat(4, minmax(0, 1fr));
-          gap: 24px;
+          /* Column gap only. A row gap did nothing here - there is a single
+             row - while adding to the block's height. */
+          gap: 0 24px;
           align-items: start;
         }
         .footer-bottom-inner {
@@ -408,7 +429,7 @@ export default function Footer() {
               display: "flex", alignItems: "center", justifyContent: "center",
               flexShrink: 0,
             }}>
-              <img src="/logo.png" alt="K.S.R.M. Logo" loading="lazy" style={{ width: "48px", height: "48px", objectFit: "contain" }} />
+              <img src="/logo.png" alt="K.S.R.M. Logo" loading="lazy" decoding="async" style={{ width: "48px", height: "48px", objectFit: "contain" }} />
             </div>
             <div>
               <div style={{ fontFamily: "'Rajdhani', sans-serif", fontSize: "23px", fontWeight: 700, color: "#ffffff", lineHeight: 1 }}>
@@ -480,17 +501,12 @@ export default function Footer() {
             </a>
           </div>
 
-          <iframe
+          <LazyMapEmbed
             src={s(
               "site.googleMapsEmbedUrl",
               "https://www.google.com/maps/embed?pb=!1m18!1m12!1m3!1d3863.125530584371!2d78.76410318567737!3d14.477480402447771!2m3!1f0!2f0!3f0!3m2!1i1024!2i768!4f13.1!3m3!1m2!1s0x3bb373e15c65e6b7%3A0x2b13242197e9d9fa!2zS1NSTSDgsJXgsL7gsLLgsYfgsJzgsY0!5e0!3m2!1ste!2sin!4v1479195998208",
             )}
-            width="100%"
-            height="150"
-            style={{ border: "none", borderRadius: "8px", display: "block", opacity: 0.9 }}
-            allowFullScreen
-            loading="lazy"
-            referrerPolicy="no-referrer-when-downgrade"
+            height={150}
           />
         </motion.div>
       </motion.div>

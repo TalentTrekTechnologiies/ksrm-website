@@ -1,6 +1,7 @@
 "use client"
 
 import { useEffect, useRef, useState } from "react"
+import { isDateOnly } from "@/lib/format-date"
 import Link from "next/link"
 import { resolveFileUrl } from "@/lib/api-base";
 import { ArrowRight, MapPin, Clock } from "lucide-react"
@@ -52,6 +53,8 @@ function dayMon(iso: string) {
   }
 }
 function eventTime(iso: string) {
+  // No time for a date-only value - it would read "5:30 am" (midnight UTC).
+  if (isDateOnly(iso)) return ""
   return new Date(iso).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })
 }
 function fmtNewsDate(iso: string) {
@@ -103,6 +106,21 @@ function useOverflows(itemCount: number) {
   return { viewportRef, overflows }
 }
 
+/**
+ * A vertical list cannot tell "swipe the list" apart from "scroll the page".
+ *
+ * This used to hand control over to the reader on touchmove, permanently
+ * stopping the animation. On a phone the two boxes are full width and stacked,
+ * so almost any downward swipe past this section passes over one of them - and
+ * from that moment the list never moved again. Measured on the live site: one
+ * ordinary page-scroll gesture set .manual on the News box. That is the whole
+ * of the "news and events are not scrolling on mobile" report.
+ *
+ * The strips in Placements keep their swipe-to-take-over, because a strip only
+ * scrolls sideways and the axis of the drag says which one the reader meant.
+ * Here there is no such signal, so the list simply auto-scrolls, the same as it
+ * does on a laptop, and tapping a headline still opens the article.
+ */
 export default function NewsAndEvents() {
   const state = useLiveData(fetchNewsAndEvents, [])
   // Called before the early return below, so the hook order never changes
@@ -165,24 +183,18 @@ export default function NewsAndEvents() {
           .ne-viewport:hover .ne-track.anim { animation-play-state: paused; }
         }
 
-        /* On a touchscreen the list does not auto-scroll at all: it becomes an
-           ordinary one you swipe.
+        /* No touch override: the list keeps overflow hidden and keeps
+           animating, exactly as it does on a laptop.
 
-           Gating the hover-pause was not enough. The viewport is overflow
-           hidden, so the ONLY thing moving the list was the animation - and a
-           phone stops CSS animations whenever it feels like it: iOS Low Power
-           Mode, Android battery saver, a backgrounded tab. When that happened
-           the list froze with no way to scroll it by hand, which is the
-           "events are not scrolling" report. It was never about how many items
-           there were; it was that the reader had no control.
+           It used to switch to overflow-y:auto here so a throttled animation
+           still left something scrollable. That cost more than it bought - a
+           full-width scrollable box swallows the page-scroll gesture, so a
+           visitor could get stuck inside the news list trying to scroll past
+           it. Reduced-motion still gets a hand-scrollable list below, because
+           there the animation is off by request and something has to move. */
 
-           A marquee is the wrong thing on a phone regardless - you cannot read
-           a list that moves under your thumb.
-
-           Same rule for anyone who has asked for less motion. The duplicated
-           half is hidden in both cases, since it exists only to make the loop
-           seamless. */
-        @media (prefers-reduced-motion: reduce), (hover: none) {
+        /* Reduced motion still gets a plain, unanimated list. */
+        @media (prefers-reduced-motion: reduce) {
           .ne-track.anim { animation: none; }
           .ne-track.anim .ne-clone { display: none; }
           .ne-viewport { overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
@@ -260,7 +272,7 @@ export default function NewsAndEvents() {
                       <Link key={`${n.id}-${i}`} href="/news" className={`ne-item${clone ? " ne-clone" : ""}`}>
                         {n.imageUrl ? (
                           // eslint-disable-next-line @next/next/no-img-element -- CMS/arbitrary image URL
-                          <img src={resolveFileUrl(n.imageUrl)} alt="" loading="lazy" className="ne-thumb" onError={(e) => (e.currentTarget.style.visibility = "hidden")} />
+                          <img src={resolveFileUrl(n.imageUrl)} alt="" loading="lazy" decoding="async" className="ne-thumb" onError={(e) => (e.currentTarget.style.visibility = "hidden")} />
                         ) : (
                           <span className="ne-thumb" aria-hidden />
                         )}
@@ -301,7 +313,7 @@ export default function NewsAndEvents() {
                       <Link key={`${e.id}-${i}`} href="/events" className={`ne-item${clone ? " ne-clone" : ""}`}>
                         {e.imageUrl ? (
                           // eslint-disable-next-line @next/next/no-img-element -- CMS/arbitrary image URL
-                          <img src={resolveFileUrl(e.imageUrl)} alt="" loading="lazy" className="ne-thumb" onError={(ev) => (ev.currentTarget.style.visibility = "hidden")} />
+                          <img src={resolveFileUrl(e.imageUrl)} alt="" loading="lazy" decoding="async" className="ne-thumb" onError={(ev) => (ev.currentTarget.style.visibility = "hidden")} />
                         ) : (
                           <span className="ne-thumb ne-thumb-date" aria-hidden>
                             <span className="ne-chip-day">{c.day}</span>
@@ -316,7 +328,7 @@ export default function NewsAndEvents() {
                           <p className="ne-item-title">{e.title}</p>
                           {desc && <p className="ne-item-desc">{desc}</p>}
                           <div className="ne-meta">
-                            <span><Clock size={12} /> {eventTime(e.eventDate)}</span>
+                            {eventTime(e.eventDate) && <span><Clock size={12} /> {eventTime(e.eventDate)}</span>}
                             {e.location && <span><MapPin size={12} /> {e.location}</span>}
                           </div>
                         </span>

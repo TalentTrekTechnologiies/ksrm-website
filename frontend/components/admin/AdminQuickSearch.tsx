@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import { useRouter } from "next/navigation"
 import { Search, CornerDownLeft } from "lucide-react"
-import { getStoredAdmin, hasPermission } from "@/lib/auth"
+import { getStoredAdmin, hasPermission, isDepartmentScopedAdmin } from "@/lib/auth"
 import { getDepartmentsAdmin, Department } from "@/lib/departments-api"
 
 /**
@@ -138,19 +138,34 @@ export default function AdminQuickSearch() {
   const [departments, setDepartments] = useState<Department[] | null>(null)
   const rootRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
+  const admin = getStoredAdmin()
+  const isDeptScoped = isDepartmentScopedAdmin(admin)
 
   // Lazy department fetch, once, on first open - and only for admins who can
   // see departments at all.
   useEffect(() => {
     if (!open || departments !== null) return
-    if (!hasPermission(getStoredAdmin(), "departments.view")) {
+    if (!hasPermission(admin, "departments.view")) {
       setDepartments([])
       return
     }
     getDepartmentsAdmin()
-      .then((all) => setDepartments(all.filter((d) => d.isActive)))
+      .then((all) =>
+        setDepartments(
+          // Same rule as the sidebar: a scoped admin always reaches their own
+          // department, academic or not.
+          all.filter((d) =>
+            d.isActive &&
+            // Offices (Central Library, Examination Section) are searchable
+            // too - they are real department workspaces, and the sidebar now
+            // lists them. Leaving them out here would make them findable in
+            // one place and invisible in the other.
+            (isDeptScoped ? d.id === admin?.departmentId : true),
+          ),
+        ),
+      )
       .catch(() => setDepartments([]))
-  }, [open, departments])
+  }, [open, departments, admin, isDeptScoped])
 
   useEffect(() => {
     function onOutside(e: MouseEvent) {
@@ -168,8 +183,11 @@ export default function AdminQuickSearch() {
         keywords: `${(d.shortName ?? "").toLowerCase()} ${d.name.toLowerCase()} ${tab.keywords}`,
       })),
     )
-    return [...STATIC_TARGETS, ...dyn]
-  }, [departments])
+    const staticTargets = isDeptScoped
+      ? STATIC_TARGETS.filter((t) => t.href === "/admin/dashboard" || t.href === "/admin/departments")
+      : STATIC_TARGETS
+    return [...staticTargets, ...dyn]
+  }, [departments, isDeptScoped])
 
   const results = useMemo(() => {
     const tokens = query.toLowerCase().split(/\s+/).filter(Boolean)

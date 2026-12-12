@@ -10,6 +10,8 @@ import { UpdateEventDto } from './dto/update-event.dto';
 import { ReorderEventsDto } from './dto/reorder-events.dto';
 import { assertVersionMatch } from '../homepage/optimistic-lock.util';
 import { RequestAdmin } from '../homepage/types';
+import { adminScopeWhere } from '../auth/admin-scope.util';
+import { assertMayReorderAll } from '../auth/reorder-ownership.util';
 import { MediaLinkService } from '../media/media-link.service';
 
 const MEDIA_MODULE = 'events';
@@ -44,11 +46,16 @@ export class EventsService {
   // admin UI can actually offer a restore action - excluded by default
   // since most callers (including reorder's own re-fetch) want the live
   // working set only.
-  async findAllAdmin(includeDeleted = false, departmentId?: number) {
+  async findAllAdmin(
+    includeDeleted = false,
+    departmentId?: number,
+    admin?: RequestAdmin,
+  ) {
     return this.prisma.event.findMany({
       where: {
         ...(!includeDeleted && { deletedAt: null }),
         ...(departmentId !== undefined && { departmentId }),
+        ...adminScopeWhere(admin, { department: true }),
       },
       orderBy: { sortOrder: 'asc' },
     });
@@ -82,7 +89,12 @@ export class EventsService {
       },
     });
 
-    await this.mediaLink.syncUsage(MEDIA_MODULE, created.id, MEDIA_FIELD, dto.mediaId);
+    await this.mediaLink.syncUsage(
+      MEDIA_MODULE,
+      created.id,
+      MEDIA_FIELD,
+      dto.mediaId,
+    );
 
     await this.auditLog.log({
       adminId: admin.id,
@@ -130,7 +142,11 @@ export class EventsService {
       action: 'UPDATE',
       module: 'events',
       targetId: id,
-      details: { before: existing, after: updated, changedFields: Object.keys(rest) },
+      details: {
+        before: existing,
+        after: updated,
+        changedFields: Object.keys(rest),
+      },
       requestId,
     });
 
@@ -142,7 +158,11 @@ export class EventsService {
 
     const deleted = await this.prisma.event.update({
       where: { id },
-      data: { deletedAt: new Date(), deletedBy: admin.id, version: { increment: 1 } },
+      data: {
+        deletedAt: new Date(),
+        deletedBy: admin.id,
+        version: { increment: 1 },
+      },
     });
 
     await this.mediaLink.untrackAll(MEDIA_MODULE, id);
@@ -175,7 +195,12 @@ export class EventsService {
     });
 
     if (restored.mediaId) {
-      await this.mediaLink.syncUsage(MEDIA_MODULE, id, MEDIA_FIELD, restored.mediaId);
+      await this.mediaLink.syncUsage(
+        MEDIA_MODULE,
+        id,
+        MEDIA_FIELD,
+        restored.mediaId,
+      );
     }
 
     await this.auditLog.log({
@@ -192,20 +217,31 @@ export class EventsService {
     return restored;
   }
 
-  async reorder(dto: ReorderEventsDto, admin: RequestAdmin, requestId?: string) {
+  async reorder(
+    dto: ReorderEventsDto,
+    admin: RequestAdmin,
+    requestId?: string,
+  ) {
     const sortOrders = dto.items.map((i) => i.sortOrder);
     if (new Set(sortOrders).size !== sortOrders.length) {
-      throw new BadRequestException('Duplicate sortOrder values in reorder payload');
+      throw new BadRequestException(
+        'Duplicate sortOrder values in reorder payload',
+      );
     }
 
     const ids = dto.items.map((i) => i.id);
     const existingRows = await this.prisma.event.findMany({
       where: { id: { in: ids }, deletedAt: null },
-      select: { id: true },
+      select: { id: true, departmentId: true },
     });
     if (existingRows.length !== ids.length) {
       throw new BadRequestException('One or more events do not exist');
     }
+
+    // Same reasoning as downloads: the guards authorize one target, this
+    // payload carries many. Event has no pageSection, so only the department
+    // rule can bite here.
+    assertMayReorderAll(existingRows, admin);
 
     await this.prisma.$transaction(
       dto.items.map((item) =>

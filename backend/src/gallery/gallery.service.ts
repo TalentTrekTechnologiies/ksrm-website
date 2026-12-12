@@ -10,6 +10,7 @@ import { UpdateGalleryImageDto } from './dto/update-gallery-image.dto';
 import { ReorderGalleryImagesDto } from './dto/reorder-gallery-images.dto';
 import { assertVersionMatch } from '../homepage/optimistic-lock.util';
 import { RequestAdmin } from '../homepage/types';
+import { adminScopeWhere } from '../auth/admin-scope.util';
 import { MediaLinkService } from '../media/media-link.service';
 import { MediaType } from '@prisma/client';
 
@@ -43,7 +44,11 @@ export class GalleryService {
     private mediaLink: MediaLinkService,
   ) {}
 
-  async findAllPublic(category?: string, departmentId?: number, pageSection?: string) {
+  async findAllPublic(
+    category?: string,
+    departmentId?: number,
+    pageSection?: string,
+  ) {
     return this.prisma.galleryImage.findMany({
       where: {
         isActive: true,
@@ -60,12 +65,19 @@ export class GalleryService {
   // admin UI can actually offer a restore action - excluded by default
   // since most callers (including reorder's own re-fetch) want the live
   // working set only.
-  async findAllAdmin(includeDeleted = false, departmentId?: number, mediaId?: number) {
+  async findAllAdmin(
+    includeDeleted = false,
+    departmentId?: number,
+    mediaId?: number,
+    admin?: RequestAdmin,
+  ) {
     return this.prisma.galleryImage.findMany({
       where: {
         ...(!includeDeleted && { deletedAt: null }),
         ...(departmentId !== undefined && { departmentId }),
         ...(mediaId !== undefined && { mediaId }),
+        // Scope from the caller, not the query string - see adminScopeWhere.
+        ...adminScopeWhere(admin, { department: true, page: true }),
       },
       orderBy: { sortOrder: 'asc' },
     });
@@ -81,15 +93,35 @@ export class GalleryService {
     return record;
   }
 
+  /**
+   * The lowest sortOrder in use, minus one - so a new image lands at the TOP
+   * of the gallery.
+   *
+   * This used to be the row COUNT, which put every upload below everything
+   * already there: the list sorts by sortOrder ascending, so each new row got
+   * a bigger number than the last and the newest photo appeared last on the
+   * page. Counting is doubly wrong - deleting a row makes the next count
+   * collide with a value already in use.
+   *
+   * Going below the minimum rather than renumbering everything leaves any
+   * manual order set through the reorder endpoint exactly as it is. The same
+   * helper, for the same reason, is in downloads.service.ts.
+   */
+  private async sortOrderForNewest(): Promise<number> {
+    const lowest = await this.prisma.galleryImage.aggregate({
+      _min: { sortOrder: true },
+      where: { deletedAt: null },
+    });
+    return (lowest._min.sortOrder ?? 0) - 1;
+  }
+
   async create(
     dto: CreateGalleryImageDto,
     admin: RequestAdmin,
     requestId?: string,
   ) {
     const { date, sortOrder, ...rest } = dto;
-    const resolvedSortOrder =
-      sortOrder ??
-      (await this.prisma.galleryImage.count({ where: { deletedAt: null } }));
+    const resolvedSortOrder = sortOrder ?? (await this.sortOrderForNewest());
 
     // imageUrl stays the DTO's own value unless a mediaId is also given, in
     // which case the Media Library's current URL for that asset wins - see
@@ -113,7 +145,12 @@ export class GalleryService {
       },
     });
 
-    await this.mediaLink.syncUsage(MEDIA_MODULE, created.id, MEDIA_FIELD, dto.mediaId);
+    await this.mediaLink.syncUsage(
+      MEDIA_MODULE,
+      created.id,
+      MEDIA_FIELD,
+      dto.mediaId,
+    );
 
     await this.auditLog.log({
       adminId: admin.id,
@@ -227,7 +264,12 @@ export class GalleryService {
     // this row was soft-deleted, this re-track has nothing to point at and
     // the admin will need to re-pick media manually - not auto-resolved.
     if (restored.mediaId) {
-      await this.mediaLink.syncUsage(MEDIA_MODULE, id, MEDIA_FIELD, restored.mediaId);
+      await this.mediaLink.syncUsage(
+        MEDIA_MODULE,
+        id,
+        MEDIA_FIELD,
+        restored.mediaId,
+      );
     }
 
     await this.auditLog.log({
@@ -251,7 +293,9 @@ export class GalleryService {
   ) {
     const sortOrders = dto.items.map((i) => i.sortOrder);
     if (new Set(sortOrders).size !== sortOrders.length) {
-      throw new BadRequestException('Duplicate sortOrder values in reorder payload');
+      throw new BadRequestException(
+        'Duplicate sortOrder values in reorder payload',
+      );
     }
 
     const ids = dto.items.map((i) => i.id);

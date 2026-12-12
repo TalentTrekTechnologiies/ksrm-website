@@ -11,47 +11,14 @@ import {
   ChevronsRight,
   ChevronDown,
   Globe,
-  GraduationCap,
-  ExternalLink,
   type LucideIcon,
 } from "lucide-react"
 import { getDashboardOverview } from "@/lib/dashboard-api"
-import { getStoredAdmin, hasPermission } from "@/lib/auth"
-import { PAGE_SECTIONS } from "@/lib/downloads-api"
+import { getStoredAdmin, hasPermission, isDepartmentScopedAdmin, allowedPageRoots, pageSectionRoot } from "@/lib/auth"
+import { PAGE_CONTENT_SECTIONS } from "@/lib/downloads-api"
 import { widgetIcon } from "@/lib/dashboard-icons"
 import { getDepartmentsAdmin, Department } from "@/lib/departments-api"
 import { Building2 } from "lucide-react"
-
-/**
- * Where the online exam module lives.
- *
- * Read at RUNTIME from /site-config.json, deliberately NOT from
- * NEXT_PUBLIC_EXAM_ADMIN_URL. This is a static export: any NEXT_PUBLIC_ value
- * is inlined into the compiled bundle at build time and frozen there, so
- * changing it would mean rebuilding and re-uploading the entire site just to
- * edit one link. site-config.json instead lands as a plain file at the root of
- * public_html, editable directly in hPanel's file manager - no rebuild, ever,
- * just to point this at a different address.
- *
- * Unset (or the fetch failing) means the link stays hidden: an admin seeing no
- * entry is far better than one clicking through to a dead address on exam
- * morning.
- */
-function useExamAdminUrl(): string {
-  const [url, setUrl] = useState("")
-  useEffect(() => {
-    fetch("/site-config.json", { cache: "no-store" })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((cfg) => {
-        const value = cfg?.examAdminUrl?.replace(/\/$/, "") ?? ""
-        if (value) setUrl(value)
-      })
-      .catch(() => {
-        // No config file, or it's unreachable — link stays hidden, same as unset.
-      })
-  }, [])
-  return url
-}
 
 const HOMEPAGE_SUB_ITEMS = [
   { href: "/admin/homepage/hero", label: "Hero Banner" },
@@ -87,6 +54,12 @@ interface NavItem {
 // /admin/gallery, /admin/downloads pages still exist (unlinked, reachable
 // via the tree's "All / unassigned records" escape hatch) so a record with
 // no departmentId set is never unmanageable.
+/**
+ * Site-wide content browsers. Every record on the site, not scoped to anything -
+ * so they are hidden from admins whose remit is a single page.
+ */
+const GENERIC_CONTENT_BROWSERS = new Set(["media", "downloads", "gallery"])
+
 const NAV_ITEMS: NavItem[] = [
   { widgetKey: "announcements", label: "Announcements", href: "/admin/announcements" },
   { widgetKey: "media", label: "Media Library", href: "/admin/media" },
@@ -103,6 +76,15 @@ const NAV_ITEMS: NavItem[] = [
   // Labelled "Documents" for admins - the model/route stay `downloads`, this is
   // wording only (a visitor still clicks a "Download" button on the public site).
   { widgetKey: "downloads", label: "Documents", href: "/admin/downloads" },
+  // Everything the public /nba page shows - accredited branches and the
+  // protected documents - on one screen.
+  //
+  // Its own entry because the page's contents came from two unrelated corners
+  // of the admin, and because whether a document is protected at all depends
+  // on being filed under a section the backend allows. On the general
+  // Documents screen that is one option among forty in a dropdown; here it
+  // cannot be got wrong.
+  { widgetKey: "downloads", label: "NBA", href: "/admin/nba" },
   { widgetKey: "news", label: "News", href: "/admin/news" },
   { widgetKey: "research", label: "Research", href: "/admin/research" },
   { widgetKey: "placements", label: "Placements", href: "/admin/placements" },
@@ -116,6 +98,7 @@ const NAV_ITEMS: NavItem[] = [
     label: "Exam Notifications",
     href: "/admin/exam-notifications",
   },
+  { widgetKey: "exam_results", label: "Exam Results", href: "/admin/exam-results" },
   { widgetKey: "site_settings", label: "Site Settings", href: "/admin/settings" },
   { widgetKey: "admins", label: "Admins", href: "/admin/admins" },
   { widgetKey: "roles", label: "Roles & Permissions", href: "/admin/roles" },
@@ -160,46 +143,6 @@ function NavLink({
   )
 }
 
-/**
- * A sidebar entry pointing at a different application rather than a CMS route.
- *
- * Kept separate from NavLink for two reasons: it needs a plain anchor, since
- * next/link is for in-app navigation and this URL belongs to another origin; and
- * it opens in a new tab so an admin never loses the CMS - or, more importantly,
- * never navigates away from an exam they are invigilating. It is never "active",
- * because no CMS pathname can match it.
- */
-function ExternalNavLink({
-  href,
-  label,
-  icon: Icon,
-  collapsed,
-}: {
-  href: string
-  label: string
-  icon: LucideIcon
-  collapsed: boolean
-}) {
-  return (
-    <a
-      href={href}
-      target="_blank"
-      rel="noopener noreferrer"
-      title={collapsed ? label : undefined}
-      className="group relative flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium text-slate-400 transition-all hover:translate-x-0.5 hover:bg-admin-sidebar-hover hover:text-white"
-    >
-      <Icon className="h-[18px] w-[18px] shrink-0" />
-      {!collapsed && (
-        <>
-          <span className="truncate">{label}</span>
-          {/* Signals up front that this leaves the CMS. */}
-          <ExternalLink className="ml-auto h-3.5 w-3.5 shrink-0 opacity-50" />
-        </>
-      )}
-    </a>
-  )
-}
-
 export default function AdminSidebar({
   onNavigate,
   collapsed = false,
@@ -212,6 +155,7 @@ export default function AdminSidebar({
   const pathname = useRoutePath()
   const [visibleKeys, setVisibleKeys] = useState<Set<string> | null>(null)
   const admin = getStoredAdmin()
+  const isDeptScoped = isDepartmentScopedAdmin(admin)
   const isOnHomepageSection = pathname?.startsWith("/admin/homepage") ?? false
   const [homepageExpanded, setHomepageExpanded] = useState(isOnHomepageSection)
   const isOnDepartmentsSection =
@@ -228,11 +172,26 @@ export default function AdminSidebar({
   // Alphabetical rather than the order they happen to be declared in. The
   // "Area → Sub-page" labels keep each area's entries together, so this groups
   // as well as sorts.
-  const sortedPageSections = useMemo(
-    () => [...PAGE_SECTIONS].sort((a, b) => a.label.localeCompare(b.label)),
-    [],
-  )
-  const examAdminUrl = useExamAdminUrl()
+  // Restricted to the pages this admin owns, so a page-scoped admin sees their
+  // own pages rather than all fifty and a string of 403s. Mirrors the backend's
+  // PageSectionOwnershipGuard - null means unrestricted, which is what keeps
+  // super admins and the college-wide roles seeing everything.
+  const allowedRoots = allowedPageRoots(admin)
+  /**
+   * Holds at least one `pages.*` permission, so their remit is a page (or two)
+   * rather than the whole site. Super admins are never page-scoped -
+   * allowedPageRoots exempts them - so this never hides anything from them.
+   */
+  const isPageScoped = allowedRoots !== null
+
+  const sortedPageSections = useMemo(() => {
+    const allowed = allowedRoots
+    const list =
+      allowed === null
+        ? PAGE_CONTENT_SECTIONS
+        : PAGE_CONTENT_SECTIONS.filter((s) => allowed.has(pageSectionRoot(s.value)))
+    return [...list].sort((a, b) => a.label.localeCompare(b.label))
+  }, [allowedRoots])
 
   useEffect(() => {
     let cancelled = false
@@ -258,7 +217,35 @@ export default function AdminSidebar({
     let cancelled = false
     getDepartmentsAdmin()
       .then((all) => {
-        if (!cancelled) setDepartments(all.filter((d) => d.isActive).sort((a, b) => a.name.localeCompare(b.name)))
+        if (!cancelled) {
+          setDepartments(
+            all
+              // A department-scoped admin sees exactly their own department,
+              // even when it is one of the non-academic offices (Central
+              // Library, Examination Section). Filtering on
+              // isAcademicDepartment first would strip their own department
+              // out and leave them staring at an empty Departments tree with
+              // no way to reach the workspace they were created to manage.
+              // A super admin now sees the non-academic offices (Central
+              // Library, Examination Section) here too, not just the academic
+              // departments.
+              //
+              // They are real Department records with their own workspace -
+              // staff, documents, profile - but isAcademicDepartment() filtered
+              // them out of this tree, so the ONLY place a super admin could
+              // reach Library was the Page Content dropdown, which manages its
+              // wording and nothing else. Their staff and committee were
+              // effectively unreachable without logging in as a
+              // department-scoped admin for that office.
+              //
+              // isAcademicDepartment is still used unchanged everywhere it
+              // matters (Page Content's department list, the public academic
+              // listings) - offices genuinely are not academic departments;
+              // they just need to be reachable from the admin.
+              .filter((d) => d.isActive && (isDeptScoped ? d.id === admin?.departmentId : true))
+              .sort((a, b) => a.name.localeCompare(b.name)),
+          )
+        }
       })
       .catch(() => {
         if (!cancelled) setDepartments([])
@@ -267,7 +254,7 @@ export default function AdminSidebar({
       cancelled = true
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  }, [admin?.departmentId, isDeptScoped])
 
   return (
     <nav
@@ -304,7 +291,7 @@ export default function AdminSidebar({
         />
       </div>
 
-      {hasPermission(admin, "homepage.view") && (
+      {hasPermission(admin, "homepage.view") && !isDeptScoped && (
         <>
           {collapsed ? (
             <div onClick={onNavigate}>
@@ -362,7 +349,11 @@ export default function AdminSidebar({
           {collapsed ? (
             <div onClick={onNavigate}>
               <NavLink
-                href="/admin/departments"
+                href={
+                  isDeptScoped && admin?.departmentId
+                    ? `/admin/departments/workspace?id=${admin.departmentId}&tab=profile`
+                    : "/admin/departments"
+                }
                 label="Departments"
                 icon={Building2}
                 active={isOnDepartmentsSection}
@@ -418,32 +409,34 @@ export default function AdminSidebar({
                           </Link>
                         )
                       })}
-                      <div onClick={onNavigate} className="mt-1 border-t border-white/10 pt-1">
-                        <Link
-                          href="/admin/departments"
-                          className="block rounded-lg px-3 py-2 text-xs font-semibold text-slate-500 hover:text-white"
-                        >
-                          Manage Departments
-                        </Link>
-                        <Link
-                          href="/admin/faculty"
-                          className="block rounded-lg px-3 py-2 text-xs text-slate-500 hover:text-white"
-                        >
-                          All Faculty (unassigned)
-                        </Link>
-                        <Link
-                          href="/admin/gallery"
-                          className="block rounded-lg px-3 py-2 text-xs text-slate-500 hover:text-white"
-                        >
-                          All Gallery (unassigned)
-                        </Link>
-                        <Link
-                          href="/admin/downloads"
-                          className="block rounded-lg px-3 py-2 text-xs text-slate-500 hover:text-white"
-                        >
-                          All Documents (unassigned)
-                        </Link>
-                      </div>
+                      {!isDeptScoped && (
+                        <div onClick={onNavigate} className="mt-1 border-t border-white/10 pt-1">
+                          <Link
+                            href="/admin/departments"
+                            className="block rounded-lg px-3 py-2 text-xs font-semibold text-slate-500 hover:text-white"
+                          >
+                            Manage Departments
+                          </Link>
+                          <Link
+                            href="/admin/faculty"
+                            className="block rounded-lg px-3 py-2 text-xs text-slate-500 hover:text-white"
+                          >
+                            All Faculty (unassigned)
+                          </Link>
+                          <Link
+                            href="/admin/gallery"
+                            className="block rounded-lg px-3 py-2 text-xs text-slate-500 hover:text-white"
+                          >
+                            All Gallery (unassigned)
+                          </Link>
+                          <Link
+                            href="/admin/downloads"
+                            className="block rounded-lg px-3 py-2 text-xs text-slate-500 hover:text-white"
+                          >
+                            All Documents (unassigned)
+                          </Link>
+                        </div>
+                      )}
                     </>
                   )}
                 </div>
@@ -457,7 +450,12 @@ export default function AdminSidebar({
           NAAC, ...), mirroring the Departments dropdown above. Picking one
           opens that page's existing uploads plus its add document/image/video
           options. */}
-      {hasPermission(admin, "downloads.view") && (
+      {/* Hidden when the admin owns no page that this screen lists. An
+          Examinations admin is the case that matters: they hold
+          pages.examinations, but the Examinations page moved wholesale into
+          Admin -> Exam Notifications, so this screen has nothing to show them
+          and the link would open an empty picker. */}
+      {hasPermission(admin, "downloads.view") && !isDeptScoped && sortedPageSections.length > 0 && (
         collapsed ? (
           <div onClick={onNavigate}>
             <NavLink
@@ -527,7 +525,33 @@ export default function AdminSidebar({
         </div>
       ) : (
         <div onClick={onNavigate} className="contents">
-          {NAV_ITEMS.filter((item) => visibleKeys.has(item.widgetKey)).map((item) => (
+          {/*
+            Filtered by widget key ALONE - the `&& !isDeptScoped` that used to
+            be here hid every module link from any department-scoped admin,
+            whatever their permissions, leaving them with nothing but the
+            Dashboard and no way to reach the modules whose counts it was
+            showing them. An admin created for Examinations could see an "Exam
+            Notifications" tile with a number on it and had no link to open it.
+            (A previous fix to isDepartmentScopedAdmin addressed a different
+            cause of the same empty-sidebar symptom; this blanket filter was
+            the remaining one.)
+
+            Dropping it grants nothing extra: visibleKeys comes from the
+            dashboard overview, which the backend already restricts to widgets
+            that are BOTH permitted for this admin and marked
+            departmentScoped - so a scoped admin only ever gets keys for the
+            nine modules that are meaningful within a department.
+          */}
+          {NAV_ITEMS.filter(
+            (item) =>
+              visibleKeys.has(item.widgetKey) &&
+              // A page-scoped admin needs downloads/media/gallery PERMISSIONS -
+              // their own screen uses those APIs to upload and reorder - but not
+              // the college-wide browsers built on them, which list every
+              // record on the site and are not theirs to manage. Their work
+              // happens on their module screen and their own pages.
+              !(isPageScoped && GENERIC_CONTENT_BROWSERS.has(item.widgetKey)),
+          ).map((item) => (
             <NavLink
               key={item.href}
               href={item.href}
@@ -542,23 +566,15 @@ export default function AdminSidebar({
       )}
 
       {/*
-          The online exam module. Deliberately outside the NAV_ITEMS list above:
-          that list is filtered by the dashboard's widget keys, which only exist
-          for modules living inside this CMS. This one is another application, so
-          it is always shown when configured rather than gated on a widget that
-          will never be reported.
+          The "Online Examinations" link used to sit here - an ExternalNavLink to
+          the separate exam application's login screen. Removed at the college's
+          request: it is a different system with its own accounts, and putting it
+          in this sidebar implied it was part of this CMS. Anyone who needs it
+          goes to that application directly.
+
+          examAdminUrl (site-config.json -> examAdminUrl) is left in place; only
+          the sidebar entry is gone, so nothing else that reads it breaks.
       */}
-      {examAdminUrl && (
-        <>
-          <div className={`my-2 border-t border-white/10 ${collapsed ? "mx-1" : ""}`} />
-          <ExternalNavLink
-            href={`${examAdminUrl}/admin/login`}
-            label="Online Examinations"
-            icon={GraduationCap}
-            collapsed={collapsed}
-          />
-        </>
-      )}
 
       {admin?.isSuperAdmin && (
         <>

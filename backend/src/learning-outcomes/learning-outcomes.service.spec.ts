@@ -27,7 +27,8 @@ describe('LearningOutcomesService', () => {
   beforeEach(async () => {
     prisma = {
       learningOutcome: {
-        findMany: jest.fn(),
+        // No deleted record holds the code unless a test says otherwise.
+        findMany: jest.fn().mockResolvedValue([]),
         findFirst: jest.fn(),
         count: jest.fn(),
         create: jest.fn(),
@@ -63,10 +64,12 @@ describe('LearningOutcomesService', () => {
     it('filters by type when provided (e.g. only PEOs)', async () => {
       prisma.learningOutcome.findMany.mockResolvedValue([]);
 
-      await service.findAllPublic(3, 'PEO' as any);
+      await service.findAllPublic(3, 'PEO');
 
       expect(prisma.learningOutcome.findMany).toHaveBeenCalledWith(
-        expect.objectContaining({ where: expect.objectContaining({ type: 'PEO' }) }),
+        expect.objectContaining({
+          where: expect.objectContaining({ type: 'PEO' }),
+        }),
       );
     });
   });
@@ -85,6 +88,33 @@ describe('LearningOutcomesService', () => {
       expect(prisma.learningOutcome.count).toHaveBeenCalledWith({
         where: { departmentId: 3, type: 'PO', deletedAt: null },
       });
+    });
+
+    it('frees a code held only by a deleted record, keeping that record', async () => {
+      prisma.learningOutcome.findMany.mockResolvedValue([{ id: 12 }]);
+      prisma.learningOutcome.count.mockResolvedValue(0);
+      prisma.learningOutcome.create.mockResolvedValue({ id: 20 });
+
+      await service.create(
+        { departmentId: 8, type: 'PSO', code: 'PSO1', text: 'text' } as any,
+        admin,
+        undefined,
+      );
+
+      expect(prisma.learningOutcome.findMany).toHaveBeenCalledWith({
+        where: {
+          departmentId: 8,
+          type: 'PSO',
+          code: 'PSO1',
+          NOT: { deletedAt: null },
+        },
+        select: { id: true },
+      });
+      expect(prisma.learningOutcome.update).toHaveBeenCalledWith({
+        where: { id: 12 },
+        data: { code: 'PSO1 (deleted #12)', version: { increment: 1 } },
+      });
+      expect(prisma.learningOutcome.create).toHaveBeenCalled();
     });
 
     it('409s on duplicate (departmentId, type, code)', async () => {
@@ -115,6 +145,35 @@ describe('LearningOutcomesService', () => {
       ).rejects.toBeInstanceOf(ConflictException);
     });
 
+    it('frees the code from a deleted record when renaming to it, not the record itself', async () => {
+      prisma.learningOutcome.findFirst.mockResolvedValue({
+        id: 1,
+        version: 1,
+        departmentId: 8,
+        type: 'PSO',
+        code: 'PSO 1- long sentence',
+      });
+      prisma.learningOutcome.findMany.mockResolvedValue([{ id: 12 }]);
+      prisma.learningOutcome.update.mockResolvedValue({ id: 1 });
+
+      await service.update(
+        1,
+        { code: 'PSO1', version: 1 } as any,
+        admin,
+        undefined,
+      );
+
+      expect(prisma.learningOutcome.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({ code: 'PSO1', id: { not: 1 } }),
+        }),
+      );
+      expect(prisma.learningOutcome.update).toHaveBeenCalledWith({
+        where: { id: 12 },
+        data: { code: 'PSO1 (deleted #12)', version: { increment: 1 } },
+      });
+    });
+
     it('404s when the row does not exist or is already soft-deleted', async () => {
       prisma.learningOutcome.findFirst.mockResolvedValue(null);
 
@@ -127,12 +186,18 @@ describe('LearningOutcomesService', () => {
   describe('softDelete / restore', () => {
     it('soft-deletes and logs DELETE', async () => {
       prisma.learningOutcome.findFirst.mockResolvedValue({ id: 1, version: 1 });
-      prisma.learningOutcome.update.mockResolvedValue({ id: 1, deletedAt: new Date() });
+      prisma.learningOutcome.update.mockResolvedValue({
+        id: 1,
+        deletedAt: new Date(),
+      });
 
       await service.softDelete(1, admin, undefined);
 
       expect(auditLog.log).toHaveBeenCalledWith(
-        expect.objectContaining({ action: 'DELETE', module: 'learning_outcomes' }),
+        expect.objectContaining({
+          action: 'DELETE',
+          module: 'learning_outcomes',
+        }),
       );
     });
 
@@ -145,8 +210,14 @@ describe('LearningOutcomesService', () => {
     });
 
     it('restores and logs RESTORE', async () => {
-      prisma.learningOutcome.findFirst.mockResolvedValue({ id: 1, deletedAt: new Date() });
-      prisma.learningOutcome.update.mockResolvedValue({ id: 1, deletedAt: null });
+      prisma.learningOutcome.findFirst.mockResolvedValue({
+        id: 1,
+        deletedAt: new Date(),
+      });
+      prisma.learningOutcome.update.mockResolvedValue({
+        id: 1,
+        deletedAt: null,
+      });
 
       await service.restore(1, admin, undefined);
 
@@ -160,7 +231,12 @@ describe('LearningOutcomesService', () => {
     it('rejects duplicate sortOrder values before touching the database', async () => {
       await expect(
         service.reorder(
-          { items: [{ id: 1, sortOrder: 0 }, { id: 2, sortOrder: 0 }] },
+          {
+            items: [
+              { id: 1, sortOrder: 0 },
+              { id: 2, sortOrder: 0 },
+            ],
+          },
           admin,
           undefined,
         ),
@@ -175,7 +251,12 @@ describe('LearningOutcomesService', () => {
       prisma.$transaction.mockResolvedValue(undefined);
 
       await service.reorder(
-        { items: [{ id: 1, sortOrder: 1 }, { id: 2, sortOrder: 0 }] },
+        {
+          items: [
+            { id: 1, sortOrder: 1 },
+            { id: 2, sortOrder: 0 },
+          ],
+        },
         admin,
         'req-3',
       );

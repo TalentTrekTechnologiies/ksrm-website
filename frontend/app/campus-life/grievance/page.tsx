@@ -2,14 +2,15 @@ import PageResources from "@/components/PageResources";
 import PlacedCommittees from "@/components/committees/PlacedCommittees";
 import CmsText from "@/components/CmsText";
 import CommitteeRoster from "@/components/committees/CommitteeRoster";
+import { pageMetadata } from "@/lib/seo"
 
 ﻿import Link from "next/link";
 
-export const metadata = {
-  title: "Grievance Redressal | K.S.R.M. College of Engineering",
-  description:
-    "K.S.R.M. College of Engineering grievance redressal system with fair, transparent and timely resolution for student complaints.",
-};
+export const metadata = pageMetadata({
+  title: "Grievance Redressal",
+  description: "K.S.R.M. College of Engineering grievance redressal system with fair, transparent and timely resolution for student complaints.",
+  path: "/campus-life/grievance",
+});
 
 const grievanceTypes = [
   {
@@ -89,7 +90,12 @@ export default function GrievanceRedressalPage() {
       {/* Hero */}
       <section
         style={{
-          backgroundImage: "url('/banners/grievance banner.jpg')",
+          // "grievance banner.jpg" was never added to /public/banners, so this
+          // hero rendered white text on a white page. The Anti-Ragging banner
+          // under a dark tint stands in until a grievance banner is supplied,
+          // and the colour behind it keeps the text readable regardless.
+          backgroundImage: "linear-gradient(rgba(20,26,74,0.72), rgba(20,26,74,0.72)), url('/banners/anti-ragging.webp')",
+          backgroundColor: "#2B3490",
           backgroundSize: "cover",
           backgroundPosition: "center",
           padding: "60px 40px",
@@ -376,7 +382,13 @@ export default function GrievanceRedressalPage() {
         </div>
       </section>
 
-      {/* Contact */}
+      {/* Any committee the CMS points at this page - see PlacedCommittees.
+          Renders nothing until one is pointed here. */}
+      <PlacedCommittees placement="GRIEVANCE" heading="Committees" />
+
+      <PageResources section="grievance" />
+
+      {/* Contact - always the last block on the page. */}
       <section style={{ padding: "72px 0", background: "#F5EFE4" }}>
         <div style={{ maxWidth: 1760, margin: "0 auto", padding: "0 40px" }}>
           <div
@@ -460,12 +472,6 @@ export default function GrievanceRedressalPage() {
           </div>
         </div>
       </section>
-    
-      {/* Any committee the CMS points at this page - see PlacedCommittees.
-          Renders nothing until one is pointed here. */}
-      <PlacedCommittees placement="GRIEVANCE" heading="Committees" />
-
-      <PageResources section="grievance" />
       </main>
   );
 }

@@ -1,7 +1,15 @@
-import { Injectable, CanActivate, ExecutionContext, ForbiddenException } from '@nestjs/common';
+import {
+  Injectable,
+  CanActivate,
+  ExecutionContext,
+  ForbiddenException,
+} from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { PrismaService } from '../prisma/prisma.service';
-import { DEPARTMENT_SCOPE_KEY, DepartmentScopeConfig } from './department-scope.decorator';
+import {
+  DEPARTMENT_SCOPE_KEY,
+  DepartmentScopeConfig,
+} from './department-scope.decorator';
 
 /**
  * Enforces department ownership on write endpoints marked with
@@ -33,16 +41,39 @@ export class DepartmentOwnershipGuard implements CanActivate {
     if (user.isSuperAdmin) return true;
     if (user.departmentId == null) return true;
 
-    const targetDepartmentId = await this.resolveTargetDepartmentId(config, req);
+    const targetDepartmentId = await this.resolveTargetDepartmentId(
+      config,
+      req,
+    );
 
-    // A record with no department owner (departmentId: null) isn't "someone
-    // else's" - allow it through rather than making unassigned records
-    // unmanageable for every scoped admin.
-    if (targetDepartmentId == null) return true;
+    // A department-scoped admin owns their department's rows and nothing
+    // else. An unowned row (departmentId: null) is college-wide content -
+    // exam documents, the general gallery - so it is NOT theirs to edit.
+    // (This deliberately reverses the original rule, which let any scoped
+    // admin edit unassigned records: with college-wide roles now holding
+    // departmentId: null, unowned content has real owners and no longer
+    // needs every department admin to be able to reach it.)
+    if (targetDepartmentId == null) {
+      throw new ForbiddenException(
+        "You can only manage your own department's records.",
+      );
+    }
 
     if (targetDepartmentId !== user.departmentId) {
       throw new ForbiddenException(
         "You can only manage your own department's records.",
+      );
+    }
+
+    // Ownership of the *existing* row is not enough on an update: a body
+    // that carries a different departmentId would move the record into
+    // another department, walking it straight out of this admin's scope.
+    // Checked for every source, since 'lookup' resolves from the stored row
+    // and would otherwise never see the incoming value at all.
+    const incoming = req.body?.departmentId;
+    if (incoming != null && Number(incoming) !== user.departmentId) {
+      throw new ForbiddenException(
+        'You cannot move a record into another department.',
       );
     }
     return true;
@@ -58,9 +89,9 @@ export class DepartmentOwnershipGuard implements CanActivate {
     if (config.source === 'self') {
       return Number(req.params.id);
     }
-    const delegate = (this.prisma as unknown as Record<string, { findUnique: Function }>)[
-      config.model
-    ];
+    const delegate = (
+      this.prisma as unknown as Record<string, { findUnique: Function }>
+    )[config.model];
     const record = await delegate.findUnique({
       where: { id: Number(req.params.id) },
       select: { departmentId: true },

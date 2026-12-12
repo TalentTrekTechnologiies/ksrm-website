@@ -10,12 +10,15 @@ import { NewsModule } from './news/news.module';
 import { GalleryModule } from './gallery/gallery.module';
 import { PlacementsModule } from './placements/placements.module';
 import { ExamNotificationsModule } from './exam-notifications/exam-notifications.module';
+import { ExamResultsModule } from './exam-results/exam-results.module';
 import { AuthModule } from './auth/auth.module';
 import { AuditLogModule } from './audit-log/audit-log.module';
 import { DashboardModule } from './dashboard/dashboard.module';
 import { HomepageModule } from './homepage/homepage.module';
 import { DownloadsModule } from './downloads/downloads.module';
 import { CareersModule } from './careers/careers.module';
+import { SyllabusModule } from './syllabus/syllabus.module';
+import { ProtectedDocsModule } from './protected-docs/protected-docs.module';
 import { EventsModule } from './events/events.module';
 import { DepartmentsModule } from './departments/departments.module';
 import { CommitteesModule } from './committees/committees.module';
@@ -63,10 +66,13 @@ import { SiteStatsModule } from './site-stats/site-stats.module';
     GalleryModule,
     PlacementsModule,
     ExamNotificationsModule,
+    ExamResultsModule,
     DashboardModule,
     HomepageModule,
     DownloadsModule,
     CareersModule,
+    SyllabusModule,
+    ProtectedDocsModule,
     EventsModule,
     DepartmentsModule,
     CommitteesModule,
@@ -95,9 +101,6 @@ import { SiteStatsModule } from './site-stats/site-stats.module';
     SiteStatsModule,
   ],
   controllers: [AppController],
-  providers: [
-    AppService,
-    { provide: APP_GUARD, useClass: ThrottlerGuard },
-  ],
+  providers: [AppService, { provide: APP_GUARD, useClass: ThrottlerGuard }],
 })
 export class AppModule {}

@@ -7,7 +7,14 @@ import PermissionGate from "@/components/admin/cms/PermissionGate"
 import CmsTable from "@/components/admin/cms/CmsTable"
 import CmsToolbar from "@/components/admin/cms/CmsToolbar"
 import MediaField from "@/components/admin/cms/MediaField"
+import SyllabusTitleHint from "@/components/admin/SyllabusTitleHint"
 import BulkDocumentUpload from "@/components/admin/BulkDocumentUpload"
+import UploadDestinationHint from "@/components/admin/UploadDestinationHint"
+import { describeDestination, destinationText } from "@/lib/upload-destinations"
+import { docsForSection } from "@/lib/page-doc-sources"
+import { getCommitteesPublic, Committee } from "@/lib/committees-api"
+import { committeeAnchor } from "@/components/committees/NamedCommittees"
+import { useLiveData } from "@/lib/use-live-data"
 import {
   TextField,
   TextAreaField,
@@ -37,6 +44,8 @@ interface FormState {
   category: DownloadCategory
   pageSection: string
   groupLabel: string
+  folderPath: string
+  academicYear: string
   fileUrl: string
   mediaId: number | null
   isActive: boolean
@@ -54,23 +63,103 @@ const CATEGORY_OPTIONS: { value: DownloadCategory; label: string }[] = [
 // "" = not tied to any page (general Downloads only). Prepended to the shared
 // PAGE_SECTIONS list so the admin can clear the routing.
 const PAGE_SECTION_OPTIONS = [{ value: "", label: "— None (general only) —" }, ...PAGE_SECTIONS]
+
+/**
+ * "Committees → <name>", one per committee, appended to the fixed list.
+ *
+ * Each committee's page reads its minutes from its own section,
+ * "committees.<slug>". Those sections cannot be written into PAGE_SECTIONS,
+ * because the committees live in the database and a new one must not need a
+ * code change - so without this an admin had no way to upload minutes at all,
+ * and every committee's "Minutes of Meetings" heading sat permanently empty.
+ */
+function useCommitteeSections() {
+  const committees = useLiveData<Committee[]>(
+    () => getCommitteesPublic().catch(() => [] as Committee[]),
+    [],
+  )
+  return useMemo(
+    () =>
+      (committees ?? [])
+        .filter((c) => c.isActive !== false)
+        .map((c) => ({
+          value: `committees.${committeeAnchor(c.name)}`,
+          label: `Committees → ${c.name}`,
+        })),
+    [committees],
+  )
+}
 // value -> readable label, for the "Page" column and the page filter, so an
 // admin can see which page a document is on and narrow to just that page's docs.
 const SECTION_LABEL = new Map(PAGE_SECTIONS.map((s) => [s.value, s.label]))
 
-const emptyForm: FormState = { title: "", description: "", category: "OTHER", pageSection: "", groupLabel: "", fileUrl: "", mediaId: null, isActive: true }
+/**
+ * The current academic year and the five before it, newest first.
+ *
+ * Generated rather than listed, so it rolls over on its own in June and an
+ * admin never has to add next year's option. The year turns over in June, so
+ * January to May still belongs to the year that began the previous June.
+ */
+const ACADEMIC_YEAR_OPTIONS = (() => {
+  const now = new Date()
+  const start = now.getMonth() >= 5 ? now.getFullYear() : now.getFullYear() - 1
+  const opts = [{ value: "", label: "Not year-specific (always shown)" }]
+  for (let i = 0; i < 6; i++) {
+    const y = start - i
+    const label = `AY ${y}-${String((y + 1) % 100).padStart(2, "0")}`
+    opts.push({ value: label, label: i === 0 ? `${label} (current)` : label })
+  }
+  return opts
+})()
 
-function DownloadsManagerInner() {
+/**
+ * A usable document title from a picked file's name.
+ *
+ * Returns "" for the media-URL artefacts - "SOURCE", "ORIGINAL", a bare id -
+ * rather than letting one become the title, because a title that says nothing
+ * cannot be found again and carries no year for the pages that group by one.
+ */
+function cleanTitle(name?: string | null): string {
+  const raw = (name ?? "").trim()
+  if (!raw) return ""
+  if (/^(source|original|file|download|untitled|\d+)$/i.test(raw)) return ""
+  return raw
+    .replace(/\.[^.]+$/, "")
+    .replace(/[_-]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+}
+
+const emptyForm: FormState = { title: "", description: "", category: "OTHER", pageSection: "", groupLabel: "", folderPath: "", academicYear: "", fileUrl: "", mediaId: null, isActive: true }
+
+function isIqacSection(section: string) {
+  return section === "iqac" || section.startsWith("iqac.")
+}
+
+/**
+ * @param lockedSection When set, this screen manages only the documents routed
+ *   to that page section, and every upload made here is filed under it.
+ *
+ *   The general Documents screen lists every document on the site and puts the
+ *   routing behind a dropdown of forty-odd options, which is the wrong shape
+ *   for somebody whose job today is "put this year's NBA papers up". Locking
+ *   the section turns the same screen into that job: nothing else in the way,
+ *   and no chance of filing a document under the wrong page by missing the
+ *   dropdown.
+ */
+function DownloadsManagerInner({ lockedSection }: { lockedSection?: string }) {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const { confirm, notifySaved } = useCmsConfirm()
+  const committeeSections = useCommitteeSections()
   const [items, setItems] = useState<Download[]>([])
   const [editing, setEditing] = useState<Download | null>(null)
   const [creating, setCreating] = useState(false)
   const [form, setForm] = useState<FormState>(emptyForm)
   const [saving, setSaving] = useState(false)
   const [search, setSearch] = useState("")
-  const [pageFilter, setPageFilter] = useState("")
+  // Locked screens open already filtered, and the filter control is hidden.
+  const [pageFilter, setPageFilter] = useState(lockedSection ?? "")
   const [bulkOpen, setBulkOpen] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
 
@@ -105,13 +194,14 @@ function DownloadsManagerInner() {
   function startCreate() {
     setCreating(true)
     setEditing(null)
-    setForm(emptyForm)
+    // Pre-filed, so an upload here cannot land on the wrong page.
+    setForm(lockedSection ? { ...emptyForm, pageSection: lockedSection } : emptyForm)
   }
 
   function startEdit(item: Download) {
     setEditing(item)
     setCreating(false)
-    setForm({ title: item.title, description: item.description ?? "", category: item.category, pageSection: item.pageSection ?? "", groupLabel: item.groupLabel ?? "", fileUrl: item.fileUrl, mediaId: item.mediaId, isActive: item.isActive })
+    setForm({ title: item.title, description: item.description ?? "", category: item.category, pageSection: item.pageSection ?? "", groupLabel: item.groupLabel ?? "", folderPath: item.folderPath ?? "", academicYear: item.academicYear ?? "", fileUrl: item.fileUrl, mediaId: item.mediaId, isActive: item.isActive })
   }
 
   function cancelForm() {
@@ -119,12 +209,42 @@ function DownloadsManagerInner() {
     setCreating(false)
   }
 
+  // What the form would publish, for "Where this will appear".
+  const formDraft = {
+    pageSection: form.pageSection,
+    category: form.category,
+    title: form.title,
+    groupLabel: form.groupLabel,
+    academicYear: form.academicYear,
+    folderPath: isIqacSection(form.pageSection) ? form.folderPath : null,
+  }
+
   async function handleSave() {
     if (!(await confirm({ title: "Save changes?", message: "Save your changes? They go live on the public site straight away.", confirmLabel: "Save" }))) return
     setSaving(true)
     setError(null)
     try {
-      const dto = { title: form.title, description: form.description || null, category: form.category, pageSection: form.pageSection || null, groupLabel: form.groupLabel || null, fileUrl: form.fileUrl, mediaId: form.mediaId, isActive: form.isActive }
+      // academicYear is sent ONLY when the admin picked one.
+      //
+      // The API rejects fields it does not recognise (forbidNonWhitelisted),
+      // so a frontend that always sends this breaks every save against a
+      // backend that has not been updated yet - reads keep working, and every
+      // edit fails with "An unexpected error occurred", which points nowhere
+      // near the real cause. Omitting it when unset means this screen works
+      // against either version, and a deploy of the two halves in either order
+      // is survivable.
+      const dto = {
+        title: form.title,
+        description: form.description || null,
+        category: form.category,
+        pageSection: form.pageSection || null,
+        groupLabel: form.groupLabel || null,
+        folderPath: isIqacSection(form.pageSection) ? form.folderPath.trim() || null : null,
+        ...(form.academicYear ? { academicYear: form.academicYear } : {}),
+        fileUrl: form.fileUrl,
+        mediaId: form.mediaId,
+        isActive: form.isActive,
+      }
       if (editing) {
         await updateDownload(editing.id, { ...dto, version: editing.version })
       } else {
@@ -132,7 +252,7 @@ function DownloadsManagerInner() {
       }
       cancelForm()
       await refresh()
-      notifySaved("Your changes have been saved.")
+      notifySaved(`Saved. On the website it appears on: ${destinationText(describeDestination(formDraft))}.`)
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Failed to save download")
     } finally {
@@ -160,14 +280,28 @@ function DownloadsManagerInner() {
     }
   }
 
+  // The documents the chosen page shows. Some pages list files filed under
+  // other sections too (NAAC's DVV/SSR, the exam calendars, Regulations...);
+  // matching on the section name alone said "No downloads yet" for those -
+  // see lib/page-doc-sources.
+  const { docs: pageDocs, source: pageSource } = useMemo(
+    () => (pageFilter ? docsForSection(items, pageFilter) : { docs: items, pulledIn: 0, source: undefined }),
+    [items, pageFilter],
+  )
+  // The note counts what is live on the site; deleted rows are listed too
+  // (marked, with Restore) but are not on the page.
+  const liveOnPage = pageDocs.filter((d) => !d.deletedAt)
+  const pulledIn = liveOnPage.filter((d) => (d.pageSection ?? "") !== pageFilter).length
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase()
-    return items.filter((i) => {
-      if (pageFilter && (i.pageSection ?? "") !== pageFilter) return false
+    return pageDocs.filter((i) => {
       if (!q) return true
-      return i.title.toLowerCase().includes(q) || i.category.toLowerCase().includes(q)
+      return i.title.toLowerCase().includes(q) ||
+        i.category.toLowerCase().includes(q) ||
+        (i.folderPath ?? "").toLowerCase().includes(q)
     })
-  }, [items, search, pageFilter])
+  }, [pageDocs, search])
 
   const columns: ColumnDef<Download>[] = [
     {
@@ -192,6 +326,18 @@ function DownloadsManagerInner() {
         ) : (
           <span className="text-[11px] text-slate-400">—</span>
         ),
+    },
+    {
+        id: "folder",
+        header: "Folder",
+        cell: ({ row }) =>
+          row.original.folderPath ? (
+            <span className="block max-w-[220px] truncate text-xs text-slate-500" title={row.original.folderPath}>
+              {row.original.folderPath}
+            </span>
+          ) : (
+            <span className="text-[11px] text-slate-400">—</span>
+          ),
     },
     {
       id: "file",
@@ -263,10 +409,16 @@ function DownloadsManagerInner() {
 
       {bulkOpen && (
         <BulkDocumentUpload
+          // A locked screen files bulk uploads where its single uploads go.
+          // Without this they arrived with no section at all - on the NBA
+          // Documents tab that meant outside the protected section, published
+          // with an open download link instead of in the viewer.
+          defaultPageSection={lockedSection ?? ""}
+          pageSectionOptions={lockedSection ? PAGE_SECTIONS.filter((s) => s.value === lockedSection) : undefined}
           onCancel={() => setBulkOpen(false)}
-          onDone={(count) => {
+          onDone={(count, where) => {
             setBulkOpen(false)
-            setNotice(`Published ${count} document${count === 1 ? "" : "s"}.`)
+            setNotice(`Published ${count} document${count === 1 ? "" : "s"}${where ? ` - on the website: ${where}` : ""}.`)
             refresh()
           }}
         />
@@ -280,10 +432,46 @@ function DownloadsManagerInner() {
 
       {isFormOpen && (
         <div style={{ boxShadow: "var(--shadow-admin-card)" }} className="space-y-4 rounded-2xl border border-admin-border bg-white p-5">
-          <p className="text-sm font-semibold text-slate-700">{editing ? "Edit download" : "New download"}</p>
+          <p className="text-sm font-semibold text-slate-700">{editing ? "Edit upload" : "New upload"}</p>
           <TextField label="Title" value={form.title} onChange={(v) => setForm({ ...form, title: v })} required maxLength={300} />
           <SelectField label="Category" value={form.category} onChange={(v) => setForm({ ...form, category: v as DownloadCategory })} options={CATEGORY_OPTIONS} required />
-          <SelectField label="Show on page (optional)" value={form.pageSection} onChange={(v) => setForm({ ...form, pageSection: v })} options={PAGE_SECTION_OPTIONS} />
+
+          {/* Syllabus files belong on the Syllabus screen now, where the branch
+              and the regulation are chosen rather than spelled into a title.
+              This form still accepts them - it is how the seventy-odd already
+              published were added - so it says where the better route is
+              rather than refusing. */}
+          {form.category === "SYLLABUS" && <SyllabusTitleHint title={form.title} />}
+          {/* Hidden when the screen is locked to one section: the answer is
+              already decided, and showing a dropdown that must not be changed
+              invites changing it. */}
+          {!lockedSection && (
+            <SelectField label="Show on page (optional)" value={form.pageSection} onChange={(v) => setForm({ ...form, pageSection: v })} options={[...PAGE_SECTION_OPTIONS, ...committeeSections]} />
+          )}
+
+          {/* Which academic year this belongs to. Previous years fold shut on
+              the public page, so a section does not grow without limit as each
+              intake adds another set of circulars.
+
+              "Not year-specific" is the default, and it always shows: a policy
+              or a regulation has no academic year, and neither does anything
+              uploaded before this field existed. Nothing is archived unless an
+              admin says which year it belongs to. */}
+          <SelectField
+            label="Academic year (optional)"
+            value={form.academicYear}
+            onChange={(v) => setForm({ ...form, academicYear: v })}
+            options={ACADEMIC_YEAR_OPTIONS}
+          />
+          {isIqacSection(form.pageSection) && (
+            <TextField
+              label="Folder path (optional)"
+              value={form.folderPath}
+              onChange={(v) => setForm({ ...form, folderPath: v })}
+              placeholder="AnnualReports/2025-26 or AQAR/2023-24/Criterion1/CSP"
+              helperText="Use / between folder names. Leave blank for the section root."
+            />
+          )}
           {/* Free text still - a page can grow a heading without a code change -
               but the headings a page binds to a designed block are offered as
               buttons, because typing one differently drops the document into
@@ -317,11 +505,24 @@ function DownloadsManagerInner() {
               </div>
             )}
           </div>
+          <UploadDestinationHint drafts={[formDraft]} />
           <MediaField
             label="File"
             url={form.fileUrl}
             mediaId={form.mediaId}
-            onChange={(url, mediaId) => setForm({ ...form, fileUrl: url, mediaId })}
+            onChange={(url, mediaId, mediaTitle) =>
+              setForm((prev) => ({
+                ...prev,
+                fileUrl: url,
+                mediaId,
+                // Only when the admin has not typed one. A document uploaded
+                // with no title took the last segment of its media URL, so a
+                // calendar arrived titled "SOURCE" - which carries no year, so
+                // the page filed it under "Other" at the very bottom and it
+                // looked as though the upload had failed.
+                title: prev.title.trim() ? prev.title : cleanTitle(mediaTitle),
+              }))
+            }
             accept={["DOCUMENT"]}
             required
             urlPlaceholder="/downloads/syllabus.pdf"
@@ -344,20 +545,24 @@ function DownloadsManagerInner() {
         filters={
           <div className="flex items-center gap-2">
             {/* Filter by which page a document is routed to - so an admin can
-                jump straight to e.g. IQAC's documents and manage/delete them. */}
-            <select
-              value={pageFilter}
-              onChange={(e) => setPageFilter(e.target.value)}
-              aria-label="Filter by page"
-              className="rounded-lg border border-admin-border bg-white px-3 py-2 text-sm text-slate-700"
-            >
-              <option value="">All pages</option>
-              {PAGE_SECTIONS.map((s) => (
-                <option key={s.value} value={s.value}>
-                  {s.label}
-                </option>
-              ))}
-            </select>
+                jump straight to e.g. IQAC's documents and manage/delete them.
+                A locked screen is already filtered, so this would only offer a
+                way to filter it wrong. */}
+            {!lockedSection && (
+              <select
+                value={pageFilter}
+                onChange={(e) => setPageFilter(e.target.value)}
+                aria-label="Filter by page"
+                className="rounded-lg border border-admin-border bg-white px-3 py-2 text-sm text-slate-700"
+              >
+                <option value="">All pages</option>
+                {PAGE_SECTIONS.map((s) => (
+                  <option key={s.value} value={s.value}>
+                    {s.label}
+                  </option>
+                ))}
+              </select>
+            )}
             <button
               type="button"
               onClick={() => {
@@ -374,21 +579,28 @@ function DownloadsManagerInner() {
               onClick={startCreate}
               className="flex items-center gap-1.5 rounded-lg bg-admin-primary px-3 py-2 text-sm font-semibold text-white hover:bg-admin-primary-dark"
             >
-              <Plus className="h-4 w-4" /> Add download
+              <Plus className="h-4 w-4" /> Upload
             </button>
           </div>
         }
       />
+
+      {pageSource && pulledIn > 0 && (
+        <p className="rounded-lg bg-sky-50 px-3 py-2.5 text-sm text-sky-900">
+          Showing everything the <strong>{pageSource.where}</strong> lists:{" "}
+          {`${liveOnPage.length - pulledIn} filed under this section, and ${pulledIn} filed under another section that the page also shows here. Each row's Page column says where it is filed.`}
+        </p>
+      )}
 
       <CmsTable data={filtered} columns={columns} emptyTitle="No downloads yet" emptyDescription="Add your first document." pageSize={15} />
     </div>
   )
 }
 
-export default function DownloadsManager() {
+export default function DownloadsManager({ lockedSection }: { lockedSection?: string } = {}) {
   return (
     <PermissionGate permission="downloads.view">
-      <DownloadsManagerInner />
+      <DownloadsManagerInner lockedSection={lockedSection} />
     </PermissionGate>
   )
 }

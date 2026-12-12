@@ -1,0 +1,120 @@
+name: Results test bundle
+
+on:
+  push:
+    branches: [feature/exam-results]
+    paths: ['deploy/results-test/**', '.github/workflows/results-test-bundle.yml', 'backend/**', 'frontend/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: results-test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  bundle:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Backend tests and build
+        working-directory: backend
+        run: |
+          npm ci
+          npm run build
+          npx jest exam-results
+          npm ci --omit=dev
+          node node_modules/prisma/build/index.js generate
+
+      - name: Website build
+        working-directory: frontend
+        env:
+          NEXT_PUBLIC_API_URL: /api
+          BUILD_API_ORIGIN: https://ksrmce.ac.in
+        run: |
+          npm ci
+          npm run build
+          if grep -rl "localhost:4000" out/_next | head -1 | grep .; then echo "built with the wrong API address"; exit 1; fi
+
+      - name: Put the bundle together
+        run: |
+          mkdir -p bundle/app
+          cp deploy/results-test/{docker-compose.yml,nginx.conf.template,up.sh,down.sh,HOST,README.md} bundle/
+          cp -r backend/{dist,node_modules,prisma,package.json} deploy/results-test/test-accounts.mjs bundle/app/
+          rm -rf bundle/app/node_modules/.bin
+          cp -r frontend/out bundle/web
+          # Videos and large documents of other pages are not needed to test results.
+          find bundle/web -type f \( -name '*.mp4' -o -name '*.webm' -o -name '*.pdf' \) -delete
+          git rev-parse --short HEAD > bundle/VERSION
+          cd bundle && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
+          zip -qr ../resultstest.zip . && ls -lh ../resultstest.zip
+
+      - name: Rehearse - install, use, upgrade, remove
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq nginx >/dev/null
+          sudo systemctl start nginx
+          HOST=$(cat deploy/results-test/HOST)
+          echo "127.0.0.1 $HOST" | sudo tee -a /etc/hosts
+          install_it() {
+            sudo rm -rf /opt/resultstest-next
+            sudo python3 -m zipfile -e resultstest.zip /opt/resultstest-next
+            (cd /opt/resultstest-next && sudo sha256sum -c SHA256SUMS --quiet)
+            sudo SKIP_HTTPS=1 bash /opt/resultstest-next/up.sh
+          }
+          code() { curl -s -o /dev/null -w '%{http_code}' "$@"; }
+          same() { echo "$1: $2"; [ "$2" = "$3" ] || { echo "expected $3"; exit 1; }; }
+          login() { # account name -> http code
+            local pw; pw=$(sudo awk -v e="$1@example.test" '$1==e{print $2}' /opt/resultstest/accounts.txt)
+            echo "::add-mask::$pw" >&2
+            code -H 'Content-Type: application/json' -d "{\"email\":\"$1@example.test\",\"password\":\"$pw\"}" "http://$HOST/api/auth/login"
+          }
+          install_it
+          same "results page" "$(code http://$HOST/examinations/results/)" 200
+          same "admin login page" "$(code http://$HOST/admin/login/)" 200
+          same "results list" "$(code http://$HOST/api/exam-results)" 200
+          same "admin list without sign-in" "$(code http://$HOST/api/exam-results/admin)" 401
+          same "start page" "$(code http://$HOST/)" 302
+          curl -s http://$HOST/examinations/results/ | grep -q "TEST SITE"
+          same "accounts" "$(sudo grep -c '@example.test' /opt/resultstest/accounts.txt)" 5
+          same "accounts file" "$(sudo stat -c %a /opt/resultstest/accounts.txt)" 600
+          same "keys file" "$(sudo stat -c %a /opt/resultstest/.env)" 600
+          case "$(login uploader1)" in 200|201) echo "uploader1 signs in";; *) echo "sign-in failed"; exit 1;; esac
+
+          echo "== the whole results flow, 1000 made-up students"
+          sudo cp backend/scripts/exam-results-e2e.mjs /opt/resultstest/app/e2e.mjs
+          (cd /opt/resultstest && sudo docker compose run --rm -T -e BASE=http://api:4000/api api node e2e.mjs)
+          google-chrome --headless=new --no-sandbox --window-size=1280,1000 --virtual-time-budget=8000 --screenshot=page.png "http://$HOST/examinations/results/" 2>/dev/null
+          google-chrome --headless=new --no-sandbox --window-size=1280,900 --virtual-time-budget=8000 --screenshot=login.png "http://$HOST/admin/login/" 2>/dev/null
+
+          echo "== upgrade keeps accounts and results"
+          count() { (cd /opt/resultstest && sudo docker compose exec -T db psql -U results -d results_test -Atc 'select (select count(*) from "ResultStudent"), (select count(*) from "Admin")'); }
+          before=$(count); sums=$(sudo sha256sum /opt/resultstest/accounts.txt /opt/resultstest/.env)
+          install_it
+          same "students and accounts after the upgrade" "$(count)" "$before"
+          same "keys and accounts files" "$(sudo sha256sum /opt/resultstest/accounts.txt /opt/resultstest/.env)" "$sums"
+          (cd /opt/resultstest && sudo docker stats --no-stream --format '{{.Name}} {{.MemUsage}}')
+
+          echo "== remove"
+          sudo bash /opt/resultstest/down.sh
+          test ! -e /opt/resultstest && test ! -e /etc/nginx/conf.d/resultstest.conf
+          same "containers left" "$(docker ps -aq --filter label=com.docker.compose.project=resultstest | wc -l)" 0
+
+      - name: Logs if the rehearsal failed
+        if: failure()
+        run: cd /opt/resultstest && sudo docker compose logs --tail 60 || true
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: resultstest
+          path: |
+            resultstest.zip
+            page.png
+            login.png
+          compression-level: 0
+          retention-days: 3

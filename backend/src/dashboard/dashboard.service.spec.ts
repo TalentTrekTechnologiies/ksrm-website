@@ -24,6 +24,7 @@ describe('DashboardService', () => {
     'galleryImage',
     'placement',
     'examNotification',
+    'resultExam',
     'notification',
     'research',
     'download',
@@ -64,7 +65,10 @@ describe('DashboardService', () => {
       providers: [
         DashboardService,
         { provide: PrismaService, useValue: prisma },
-        { provide: EffectivePermissionsService, useValue: effectivePermissions },
+        {
+          provide: EffectivePermissionsService,
+          useValue: effectivePermissions,
+        },
         { provide: MediaStatsService, useValue: mediaStats },
       ],
     }).compile();
@@ -75,9 +79,10 @@ describe('DashboardService', () => {
   describe('getOverview', () => {
     it('includes every widget for a super admin, regardless of permissions', async () => {
       const result = await service.getOverview({ id: 1, isSuperAdmin: true });
-      // 22 since KGCET got a screen of its own - the sidebar filters on
-      // widget keys, so a module without one is built and invisible.
-      expect(result.widgets.length).toBe(22);
+      // 23 with Exam Results - the sidebar filters on widget keys, so a module
+      // without one is built and invisible.
+      expect(result.widgets.length).toBe(23);
+      expect(result.widgets.map((w) => w.key)).toContain('exam_results');
       expect(result.widgets.map((w) => w.key)).toContain('kgcet');
       expect(result.widgets.map((w) => w.key)).toContain('admins');
       expect(result.widgets.map((w) => w.key)).toContain('roles');
@@ -87,7 +92,9 @@ describe('DashboardService', () => {
       expect(result.widgets.map((w) => w.key)).toContain('announcements');
       // Programmes drive the college-wide Academics and admissions pages, so
       // they get their own widget and sidebar entry, not just a department tab.
-      expect(result.widgets.map((w) => w.key)).toContain('department_programmes');
+      expect(result.widgets.map((w) => w.key)).toContain(
+        'department_programmes',
+      );
     });
 
     it('only includes widgets the admin has <key>.view permission for', async () => {
@@ -104,9 +111,7 @@ describe('DashboardService', () => {
     });
 
     it('returns no widgets when the admin has no view permissions at all', async () => {
-      effectivePermissions.getEffectivePermissions.mockResolvedValue(
-        new Set(),
-      );
+      effectivePermissions.getEffectivePermissions.mockResolvedValue(new Set());
 
       const result = await service.getOverview({ id: 3, isSuperAdmin: false });
 

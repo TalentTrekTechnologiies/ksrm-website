@@ -130,7 +130,9 @@ export class AdminsService {
     // Admin.isSuperAdmin, so it gets the same hard gate (see CreateAdminDto's
     // isSuperAdmin note) rather than being reachable via any admins.update
     // permission holder.
-    const grantsSuperAdmin = roles.some((r) => r.name === SUPER_ADMIN_ROLE_NAME);
+    const grantsSuperAdmin = roles.some(
+      (r) => r.name === SUPER_ADMIN_ROLE_NAME,
+    );
     if (grantsSuperAdmin && !actor.isSuperAdmin) {
       throw new ForbiddenException(
         'Only a super admin can assign the Super Admin role.',
@@ -138,9 +140,15 @@ export class AdminsService {
     }
   }
 
-  async create(dto: CreateAdminDto, actor: RequestAdminWithSuper, requestId?: string) {
+  async create(
+    dto: CreateAdminDto,
+    actor: RequestAdminWithSuper,
+    requestId?: string,
+  ) {
     if (dto.isSuperAdmin && !actor.isSuperAdmin) {
-      throw new ForbiddenException('Only a super admin can create another super admin.');
+      throw new ForbiddenException(
+        'Only a super admin can create another super admin.',
+      );
     }
     if (dto.roleIds?.length) {
       await this.assertRoleIdsAssignable(dto.roleIds, actor);
@@ -148,6 +156,53 @@ export class AdminsService {
 
     const hashedPassword = await bcrypt.hash(dto.password, 10);
     const { roleIds, password, ...rest } = dto;
+
+    // Soft delete keeps the row, and Admin.email is unique - so a deleted
+    // admin holds their address forever and re-creating them failed with a
+    // bare "already in use" that never said a DELETED account was the blocker.
+    // Recreating the same person is a normal thing to want, so the deleted row
+    // is revived in place rather than orphaned beside a duplicate.
+    const deletedSameEmail = await this.prisma.admin.findFirst({
+      where: { email: dto.email, NOT: { deletedAt: null } },
+      select: { id: true },
+    });
+
+    if (deletedSameEmail) {
+      const revived = await this.prisma.$transaction(async (tx) => {
+        // Roles are REPLACED, never merged: reusing an address must not
+        // silently reinstate whatever the old account could do.
+        await tx.adminRole.deleteMany({
+          where: { adminId: deletedSameEmail.id },
+        });
+        return tx.admin.update({
+          where: { id: deletedSameEmail.id },
+          data: {
+            ...rest,
+            password: hashedPassword,
+            permissions: [],
+            isActive: true,
+            deletedAt: null,
+            deletedBy: null,
+            ...(roleIds?.length && {
+              roles: { create: roleIds.map((roleId) => ({ roleId })) },
+            }),
+          },
+          select: ADMIN_LIST_SELECT,
+        });
+      });
+
+      await this.auditLog.log({
+        adminId: actor.id,
+        adminName: actor.name,
+        adminEmail: actor.email,
+        action: 'CREATE',
+        module: 'admins',
+        targetId: revived.id,
+        details: { email: dto.email, revivedDeletedAccount: true },
+        requestId,
+      });
+      return revived;
+    }
 
     let created;
     try {
@@ -163,7 +218,10 @@ export class AdminsService {
         select: ADMIN_LIST_SELECT,
       });
     } catch (err) {
-      if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
+      if (
+        err instanceof Prisma.PrismaClientKnownRequestError &&
+        err.code === 'P2002'
+      ) {
         throw new ConflictException(`Email '${dto.email}' is already in use`);
       }
       throw err;
@@ -208,7 +266,10 @@ export class AdminsService {
         select: ADMIN_LIST_SELECT,
       });
     } catch (err) {
-      if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
+      if (
+        err instanceof Prisma.PrismaClientKnownRequestError &&
+        err.code === 'P2002'
+      ) {
         throw new ConflictException(`Email '${rest.email}' is already in use`);
       }
       throw err;
@@ -221,7 +282,11 @@ export class AdminsService {
       action: 'UPDATE',
       module: AUDIT_MODULE,
       targetId: id,
-      details: { before: existing, after: this.toResponse(updated), changedFields: Object.keys(rest) },
+      details: {
+        before: existing,
+        after: this.toResponse(updated),
+        changedFields: Object.keys(rest),
+      },
       requestId,
     });
 
@@ -352,7 +417,11 @@ export class AdminsService {
     return updated;
   }
 
-  async softDelete(id: number, actor: RequestAdminWithSuper, requestId?: string) {
+  async softDelete(
+    id: number,
+    actor: RequestAdminWithSuper,
+    requestId?: string,
+  ) {
     if (id === actor.id) {
       throw new BadRequestException('You cannot delete your own account.');
     }
@@ -363,13 +432,19 @@ export class AdminsService {
         where: { isSuperAdmin: true, deletedAt: null },
       });
       if (activeSuperAdmins <= 1) {
-        throw new BadRequestException('Cannot delete the last remaining super admin.');
+        throw new BadRequestException(
+          'Cannot delete the last remaining super admin.',
+        );
       }
     }
 
     const deleted = await this.prisma.admin.update({
       where: { id },
-      data: { deletedAt: new Date(), deletedBy: actor.id, version: { increment: 1 } },
+      data: {
+        deletedAt: new Date(),
+        deletedBy: actor.id,
+        version: { increment: 1 },
+      },
       select: ADMIN_LIST_SELECT,
     });
 

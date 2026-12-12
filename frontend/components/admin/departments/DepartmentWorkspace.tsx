@@ -1,12 +1,13 @@
 "use client"
 
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { useRouter, useSearchParams } from "next/navigation"
 import { AlertTriangle, ArrowLeft } from "lucide-react"
 import PermissionGate from "@/components/admin/cms/PermissionGate"
 import CmsLoadingState from "@/components/admin/cms/CmsLoadingState"
 import { ApiError } from "@/lib/api-client"
 import { getDepartmentAdmin, Department } from "@/lib/departments-api"
+import { getStoredAdmin, isDepartmentScopedAdmin } from "@/lib/auth"
 import ProfileTab from "./ProfileTab"
 import FacultyTab from "./FacultyTab"
 import ProgrammesTab from "./ProgrammesTab"
@@ -52,15 +53,29 @@ function DepartmentWorkspaceInner() {
   const idParam = searchParams.get("id")
   const tab = searchParams.get("tab") ?? "profile"
   const id = idParam ? parseInt(idParam) : NaN
+  const admin = getStoredAdmin()
+  const isDeptScoped = isDepartmentScopedAdmin(admin)
 
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [department, setDepartment] = useState<Department | null>(null)
 
+  // Read through a ref so a tab change does not re-run `load`. It used to be a
+  // dependency, so every tab click refetched the department and flashed
+  // "Loading department..." over a page that already had it.
+  const tabRef = useRef(tab)
+  useEffect(() => {
+    tabRef.current = tab
+  }, [tab])
+
   const load = useCallback(async () => {
     if (Number.isNaN(id)) {
       setError("No department id given.")
       setLoading(false)
+      return
+    }
+    if (isDeptScoped && admin?.departmentId && id !== admin.departmentId) {
+      router.replace(`/admin/departments/workspace?id=${admin.departmentId}&tab=${tabRef.current}`)
       return
     }
     setLoading(true)
@@ -72,14 +87,18 @@ function DepartmentWorkspaceInner() {
     } finally {
       setLoading(false)
     }
-  }, [id])
+  }, [admin?.departmentId, id, isDeptScoped, router])
 
   useEffect(() => {
     load()
   }, [load])
 
+  // replace, not push. Each tab used to add a history entry, so after looking
+  // through a few tabs the browser's Back button stepped through them one by
+  // one and the admin seemed stuck in that department ("BCA" in the report).
+  // Back now leaves the department in one step.
   function setTab(key: string) {
-    router.push(`/admin/departments/workspace?id=${id}&tab=${key}`)
+    router.replace(`/admin/departments/workspace?id=${id}&tab=${key}`)
   }
 
   if (loading) {
@@ -102,9 +121,11 @@ function DepartmentWorkspaceInner() {
   return (
     <div className="space-y-6">
       <div>
-        <a href="/admin/departments" className="mb-2 flex w-fit items-center gap-1.5 text-xs font-semibold text-slate-400 hover:text-admin-primary">
-          <ArrowLeft className="h-3.5 w-3.5" /> Departments
-        </a>
+        {!isDeptScoped && (
+          <a href="/admin/departments" className="mb-2 flex w-fit items-center gap-1.5 text-xs font-semibold text-slate-400 hover:text-admin-primary">
+            <ArrowLeft className="h-3.5 w-3.5" /> Departments
+          </a>
+        )}
         <h1 style={{ fontFamily: "var(--font-admin-heading)" }} className="bg-gradient-to-r from-admin-primary via-admin-primary-light to-slate-700 bg-clip-text text-2xl font-bold text-transparent">
           {department.name}
         </h1>

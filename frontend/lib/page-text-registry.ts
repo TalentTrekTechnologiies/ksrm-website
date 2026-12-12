@@ -29,6 +29,18 @@
  */
 
 import { GENERATED_PAGE_TEXT } from "./page-text-registry.generated"
+import { NAAC_FEEDBACK_FORMS, NAAC_TABS } from "./naac-tabs"
+
+/** IQAC slots whose sections now live on the NAAC page. */
+const IQAC_MOVED_TO_NAAC =
+  // ...and the 70 composition.N.name/designation slots. The composition table
+  // never read them - it was a list in the page's code, and now comes from
+  // Admin -> Committees -> IQAC - so editing them changed nothing, which read
+  // as "the IQAC composition is not editable".
+  /^(minutes-of-meeting|aqar-reports|annual-reports-heading|student-satisfaction-survey|feedback-forms|feedbackForms\.\d+\.label|tabs\.(2|3|4|7)\.label|composition\.\d+\.(name|designation))$/
+
+/** NAAC slots for blocks the tabbed layout replaced. */
+const NAAC_RETIRED = /^(key-documents|explore-naac-documentation)$/
 
 export type SlotKind = "line" | "paragraph"
 
@@ -68,6 +80,44 @@ export interface PageTextPage {
 export const PAGE_TEXT: Record<string, PageTextPage> = {
   ...GENERATED_PAGE_TEXT,
 
+
+  // NBA is a new page with no generated entry, the same as KGCET. It shipped
+  // without one: every <CmsText section="nba"> resolved to an empty default,
+  // so the page rendered with no title, no subtitle, no intro and no section
+  // headings, and nothing anywhere raised an error about it.
+  nba: {
+    label: "NBA",
+    path: "/nba",
+    groups: [
+      {
+        label: "Header",
+        slots: [
+          { id: "nba", label: "Page heading", kind: "line", default: "NBA" },
+          {
+            id: "national-board-of-accreditation",
+            label: "Sub-heading",
+            kind: "line",
+            default: "National Board of Accreditation",
+          },
+          {
+            id: "k-s-r-m-college",
+            label: "Intro paragraph",
+            kind: "paragraph",
+            default:
+              "B.Tech programmes in Civil, Electrical and Electronics, Electronics and Communication, Computer Science and Mechanical Engineering at K.S.R.M. College of Engineering are accredited by the National Board of Accreditation. NBA accreditation assesses each programme on its outcomes, curriculum, faculty and infrastructure, and is a mark of the quality of technical education it provides.",
+          },
+        ],
+      },
+      {
+        label: "Sections",
+        slots: [
+          { id: "certificates", label: "Certificate heading", kind: "line", default: "Certificate" },
+          { id: "accredited-programmes", label: "Programmes heading", kind: "line", default: "Accredited Programmes" },
+          { id: "documents", label: "DCS Reports heading", kind: "line", default: "DCS Reports" },
+        ],
+      },
+    ],
+  },
 
   // KGCET has no generated entry - it is a new page, so its slots are all
   // hand-written here rather than spread over a generated base.
@@ -130,6 +180,35 @@ export const PAGE_TEXT: Record<string, PageTextPage> = {
   // which that domain no longer serves - the button handed the visitor the
   // homepage. The URL is the college's to set now, and the button stays
   // hidden until they set one.
+  // Computer Applications and Polytechnic joined the Departments page in
+  // 2026-10, when the cards took the college's order. The cards keep the slot
+  // numbers they were created with, so these two are 7 and 8.
+  departments: {
+    ...GENERATED_PAGE_TEXT.departments,
+    groups: [
+      ...GENERATED_PAGE_TEXT.departments.groups,
+      {
+        label: "Computer Applications and Polytechnic cards",
+        slots: [
+          { id: "DEPARTMENTS.7.name", label: "Computer Applications - name", kind: "line", default: "Computer Applications" },
+          {
+            id: "DEPARTMENTS.7.blurb",
+            label: "Computer Applications - description",
+            kind: "line",
+            default: "Bachelor of Computer Applications (BCA) - programming, databases and software development.",
+          },
+          { id: "DEPARTMENTS.8.name", label: "Polytechnic - name", kind: "line", default: "Polytechnic" },
+          {
+            id: "DEPARTMENTS.8.blurb",
+            label: "Polytechnic - description",
+            kind: "line",
+            default: "Three-year Diploma programmes in engineering.",
+          },
+        ],
+      },
+    ],
+  },
+
   alumni: {
     ...GENERATED_PAGE_TEXT.alumni,
     groups: [
@@ -153,44 +232,36 @@ export const PAGE_TEXT: Record<string, PageTextPage> = {
   // instead of a form. The labels stay; the URL is now something the college
   // sets - a Google Form, or a new page - and a form with no URL simply does
   // not render, rather than presenting a button that goes nowhere.
+  //
+  // Minutes, AQARs, the survey, feedback forms and annual reports moved to the
+  // NAAC page (2026-10, the college's IQAC outline), so their wording is edited
+  // there now. Their old slots are hidden here rather than left listed against
+  // a page that no longer shows them. Nothing had been saved under any of them.
   iqac: {
     ...GENERATED_PAGE_TEXT.iqac,
+    groups: GENERATED_PAGE_TEXT.iqac.groups
+      .map((g) => ({ ...g, slots: g.slots.filter((s) => !IQAC_MOVED_TO_NAAC.test(s.id)) }))
+      .filter((g) => g.slots.length > 0),
+  },
+
+  // The college's outline: thirteen sections, each a tab. Section headings and
+  // tab labels are the same text, edited once as tabs.<id>.
+  naac: {
+    ...GENERATED_PAGE_TEXT.naac,
     groups: [
-      ...GENERATED_PAGE_TEXT.iqac.groups,
+      ...GENERATED_PAGE_TEXT.naac.groups
+        .map((g) => ({ ...g, slots: g.slots.filter((s) => !NAAC_RETIRED.test(s.id)) }))
+        .filter((g) => g.slots.length > 0),
       {
-        label: "Feedback form links",
-        slots: [
-          {
-            id: "feedbackForms.0.href",
-            label: "Alumni Feedback - form link",
-            kind: "line",
-            default: "",
-          },
-          {
-            id: "feedbackForms.1.href",
-            label: "Student Feedback - form link",
-            kind: "line",
-            default: "",
-          },
-          {
-            id: "feedbackForms.2.href",
-            label: "Parent Feedback - form link",
-            kind: "line",
-            default: "",
-          },
-          {
-            id: "feedbackForms.3.href",
-            label: "Teacher Feedback - form link",
-            kind: "line",
-            default: "",
-          },
-          {
-            id: "feedbackForms.4.href",
-            label: "Employer Feedback - form link",
-            kind: "line",
-            default: "",
-          },
-        ],
+        label: "Sections (tab and heading)",
+        slots: NAAC_TABS.map((t) => ({ id: `tabs.${t.id}`, label: t.label, kind: "line" as const, default: t.label })),
+      },
+      {
+        label: "Stakeholders feedback forms",
+        slots: NAAC_FEEDBACK_FORMS.flatMap((label, i) => [
+          { id: `feedbackForms.${i}.label`, label: `${label} - button text`, kind: "line" as const, default: label },
+          { id: `feedbackForms.${i}.href`, label: `${label} - form link`, kind: "line" as const, default: "" },
+        ]),
       },
     ],
   },
@@ -221,7 +292,12 @@ export const PAGE_TEXT: Record<string, PageTextPage> = {
   about: {
     ...GENERATED_PAGE_TEXT.about,
     groups: [
-      ...GENERATED_PAGE_TEXT.about.groups.filter((group) => group.label !== "Board of Studies"),
+      // The vision statement ("to-evolve-as-center-of") is no longer page
+      // text: the About page shows the homepage's Vision & Mission record, so
+      // the two pages always match (edit it in Homepage -> Vision / Mission).
+      ...GENERATED_PAGE_TEXT.about.groups
+        .filter((group) => group.label !== "Board of Studies")
+        .map((group) => ({ ...group, slots: group.slots.filter((slot) => slot.id !== "to-evolve-as-center-of") })),
       {
         label: "Ombudsperson",
         slots: [

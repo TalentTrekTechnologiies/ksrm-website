@@ -8,6 +8,15 @@ export type DownloadCategory = "SYLLABUS" | "QUESTION_PAPER" | "BROCHURE" | "AFF
 export const PAGE_SECTIONS: { value: string; label: string }[] = [
   { value: "kgcet", label: "KGCET — results, notifications" },
   { value: "research.policies", label: "Research → RDC Policies" },
+  { value: "committees", label: "Committees" },
+  { value: "policies", label: "Policies" },
+  { value: "academics.service-rules", label: "Academics → Service Rules" },
+  { value: "students.policies", label: "Student Policies & Procedures" },
+  { value: "students.rules", label: "Student Rules" },
+  { value: "students.data", label: "Student Data" },
+  { value: "faculty.policies", label: "Faculty Policies and Procedures" },
+  { value: "faculty.rules", label: "Faculty Rules" },
+  { value: "faculty.data", label: "Faculty Data" },
   { value: "research.documents", label: "Research → Additional Documents" },
   { value: "edc", label: "EDC — Entrepreneurship Development Cell" },
   { value: "iic", label: "IIC — Institution's Innovation Council" },
@@ -21,12 +30,28 @@ export const PAGE_SECTIONS: { value: string; label: string }[] = [
   // page rather than that page's general document list.
   { value: "about.ombudsman", label: "About → Ombudsman" },
   { value: "iqac.composition", label: "IQAC → Composition" },
-  { value: "iqac.minutes", label: "IQAC → Minutes & Agenda" },
-  { value: "iqac.aqar", label: "IQAC → AQAR Reports" },
-  { value: "iqac.survey", label: "IQAC → Student Survey" },
-  { value: "iqac.annualreports", label: "IQAC → Annual Reports" },
+  // Minutes, AQARs, survey and annual reports are shown on the NAAC page now
+  // (the college's IQAC outline). Their values are unchanged, so every file
+  // already filed under them stays put; only the label says where it shows.
+  { value: "iqac.minutes", label: "NAAC → Minutes of Meeting" },
+  { value: "iqac.aqar", label: "NAAC → AQARs" },
+  { value: "iqac.survey", label: "NAAC → Student Satisfaction Survey" },
+  { value: "iqac.annualreports", label: "NAAC → Annual Reports" },
   { value: "iqac", label: "IQAC → Other Documents" },
+  // One per NAAC tab that had no section of its own.
+  { value: "naac.dvv", label: "NAAC → DVV" },
+  { value: "naac.ssr", label: "NAAC → SSR" },
+  { value: "naac.aaa", label: "NAAC → Academic & Administrative Audit (AAA)" },
+  { value: "naac.code-of-conduct", label: "NAAC → Code of Conduct" },
+  { value: "naac.policies", label: "NAAC → Policies and Handbooks" },
+  { value: "naac.feedback", label: "NAAC → Stakeholders Feedback" },
+  { value: "naac.best-practices", label: "NAAC → Best Practices" },
+  { value: "naac.distinctiveness", label: "NAAC → Institutional Distinctiveness" },
   { value: "naac", label: "NAAC" },
+  { value: "nba", label: "NBA → DCS Reports" },
+  // A dash, not a dot: everything under "nba." is served only through the
+  // protected viewer. Certificates are published openly, so they sit outside it.
+  { value: "nba-certificates", label: "NBA → Certificate" },
   { value: "alumni", label: "Alumni" },
   { value: "syllabus", label: "Syllabus" },
   // Examinations is split into its page's sub-sections so an upload lands in
@@ -36,6 +61,11 @@ export const PAGE_SECTIONS: { value: string; label: string }[] = [
   { value: "examinations.notifications", label: "Examinations → Notifications" },
   { value: "examinations.timetables", label: "Examinations → Time Tables" },
   { value: "examinations.results", label: "Examinations → Exam Results" },
+  // Examination rules and the student code of conduct. Its own section rather
+  // than the catch-all so the college can publish conduct rules where students
+  // look for them, and so those documents cannot be swept into another block
+  // by a title match.
+  { value: "examinations.rules", label: "Examinations → Rules & Regulations" },
   { value: "examinations", label: "Examinations → Other Documents" },
   { value: "research", label: "Research" },
   { value: "library", label: "Library" },
@@ -54,6 +84,7 @@ export const PAGE_SECTIONS: { value: string; label: string }[] = [
   { value: "about.organogram", label: "About → Organogram" },
   { value: "about.newsletters", label: "About → Newsletters" },
   { value: "about.financecommittee", label: "About → Finance Committee (Annual Accounts)" },
+  { value: "about.committees", label: "About → List of Committees" },
   { value: "accreditation", label: "Accreditation" },
   { value: "mandatory-disclosure", label: "Mandatory Disclosure" },
   { value: "events", label: "Events" },
@@ -88,6 +119,15 @@ export interface Download {
   category: DownloadCategory;
   pageSection: string | null;
   groupLabel: string | null;
+  /** Slash-separated logical folder path; null keeps the document flat. */
+  folderPath?: string | null;
+  /** Academic year, e.g. "AY 2026-27". Null = not year-specific. */
+  academicYear: string | null;
+  /** Set by the Syllabus screen: which regulation this belongs to, and the
+   *  branch it is for. Null on everything uploaded before that screen existed,
+   *  which the public page still files by matching words in the title. */
+  syllabusRegulationId?: number | null;
+  syllabusBranch?: string | null;
   fileUrl: string;
   /** Media Library reference, or null when using a manually-typed fileUrl
    * (legacy path, still supported). */
@@ -109,6 +149,10 @@ export interface DownloadInput {
   category: DownloadCategory;
   pageSection?: string | null;
   groupLabel?: string | null;
+  folderPath?: string | null;
+  academicYear?: string | null;
+  syllabusRegulationId?: number | null;
+  syllabusBranch?: string | null;
   fileUrl: string;
   /** Pass the picked Media's id to link it; pass `null` explicitly to
    * unlink and fall back to manually editing fileUrl. */
@@ -117,6 +161,40 @@ export interface DownloadInput {
   sortOrder?: number;
   isActive?: boolean;
 }
+
+/**
+ * Page sections deliberately NOT managed on the Page Content screen.
+ *
+ * The whole Examinations page - its documents AND its wording - is managed in
+ * Admin -> Exam Notifications instead, so an examinations admin has one screen
+ * rather than two.
+ *
+ * Exported because the sidebar and Page Content must agree: the sidebar lists
+ * the pages, Page Content renders them, and when only one of them filtered the
+ * sidebar offered links that opened an empty picker.
+ *
+ * These stay in PAGE_SECTIONS above - Documents, Gallery and the bulk uploader
+ * still need them as routing targets. This governs one screen's page list.
+ */
+export const SECTIONS_MANAGED_ELSEWHERE = new Set([
+  // Syllabus, for the same reason: every one of its seventy files carries
+  // pageSection "syllabus", so Page Content and Academics -> Syllabus were
+  // two windows onto one library, each showing it differently. The Syllabus
+  // screen owns the headings, the regulations, the files and the page's
+  // wording, which is all this page has.
+  "syllabus",
+  "examinations",
+  "examinations.results",
+  "examinations.notifications",
+  "examinations.timetables",
+  "examinations.calendars",
+  "examinations.rules",
+]);
+
+/** The pages the Page Content screen offers. */
+export const PAGE_CONTENT_SECTIONS = PAGE_SECTIONS.filter(
+  (s) => !SECTIONS_MANAGED_ELSEWHERE.has(s.value),
+);
 
 export function getDownloadsPublic(
   category?: DownloadCategory,
@@ -158,6 +236,8 @@ export interface BulkDownloadsInput {
   category: DownloadCategory;
   pageSection?: string;
   groupLabel?: string;
+  folderPath?: string;
+  academicYear?: string;
   departmentId?: number;
   isActive?: boolean;
 }
@@ -205,6 +285,32 @@ export const GROUP_SUGGESTIONS: Record<string, string[]> = {
     "Policy Documents",
   ],
   alumni: ["Alumni Meets", "Activity Reports"],
+  // The policy categories the college asked for. Offered as buttons rather
+  // than a fixed dropdown so a new category is an admin decision, not a code
+  // change - the same reasoning as every other group heading here.
+  policies: [
+    "Academic Policies",
+    "Administrative Policies",
+    "Student Welfare Policies",
+    "Research Policies",
+    "IT & Data Policies",
+    "Environment & Sustainability Policies",
+    "Grievance & Anti-Ragging Policies",
+    "Financial Policies",
+  ],
+  committees: [
+    "Statutory Committees",
+    "Academic Committees",
+    "Administrative Committees",
+    "Student Committees",
+  ],
+  "academics.service-rules": ["Service Rules", "Recruitment", "Promotion", "Leave & Attendance"],
+  "students.policies": ["Admission & Enrolment", "Attendance", "Conduct & Discipline", "Examinations", "Grievance & Redressal", "Scholarships & Welfare"],
+  "students.rules": ["Code of Conduct", "Hostel Rules", "Transport Rules", "Anti-Ragging", "Library & Lab Rules"],
+  "students.data": ["Enrolment & Intake", "Results Analysis", "Progression", "Awards & Achievements"],
+  "faculty.policies": ["Recruitment & Selection", "Appraisal & Promotion", "Research & Consultancy", "Leave & Attendance", "Professional Development"],
+  "faculty.rules": ["Code of Professional Conduct", "Service Conditions", "Duties & Responsibilities", "Disciplinary Procedure"],
+  "faculty.data": ["Faculty Strength", "Qualifications & Experience", "Research & Publications", "Awards & Recognition"],
   "about.financecommittee": ["2025-26", "2024-25", "2023-24", "2022-23", "2021-22"],
   "mandatory-disclosure": [
     "Accreditation Status",

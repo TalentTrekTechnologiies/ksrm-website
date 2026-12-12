@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -12,10 +13,23 @@ import { ReorderDownloadsDto } from './dto/reorder-downloads.dto';
 import { BulkCreateDownloadsDto } from './dto/bulk-create-downloads.dto';
 import { assertVersionMatch } from '../homepage/optimistic-lock.util';
 import { RequestAdmin } from '../homepage/types';
+import { assertMayReorderAll } from '../auth/reorder-ownership.util';
+import { adminScopeWhere } from '../auth/admin-scope.util';
 import { MediaLinkService } from '../media/media-link.service';
+import { ProtectedDocsService } from '../protected-docs/protected-docs.service';
+import { isProtectedSection } from '../protected-docs/protected-sections';
 
 const MEDIA_MODULE = 'downloads';
 const MEDIA_FIELD = 'fileUrl';
+
+/**
+ * Sections that hold exactly one document, replaced in place. Under "naac." so
+ * an admin who owns the NAAC page owns this too, and kept out of the NAAC
+ * page's own document list by being its own section.
+ */
+export const SINGLE_DOCUMENT_SECTIONS: ReadonlySet<string> = new Set([
+  'naac.certificate',
+]);
 
 @Injectable()
 export class DownloadsService {
@@ -23,6 +37,7 @@ export class DownloadsService {
     private prisma: PrismaService,
     private auditLog: AuditLogService,
     private mediaLink: MediaLinkService,
+    private protectedDocs: ProtectedDocsService,
   ) {}
 
   async findAllPublic(
@@ -37,15 +52,23 @@ export class DownloadsService {
     // error to notice. mediaId is a plain Int by design (no Prisma relation),
     // so the live ids are gathered and filtered on rather than joined.
     const gone = await this.prisma.media.findMany({
-      where: { OR: [{ deletedAt: { not: null } }, { isActive: false }, { isPrivate: true }] },
+      where: {
+        OR: [
+          { deletedAt: { not: null } },
+          { isActive: false },
+          { isPrivate: true },
+        ],
+      },
       select: { id: true },
     });
 
-    return this.prisma.download.findMany({
+    const rows = await this.prisma.download.findMany({
       where: {
         isActive: true,
         deletedAt: null,
-        ...(gone.length > 0 && { NOT: { mediaId: { in: gone.map((m) => m.id) } } }),
+        ...(gone.length > 0 && {
+          NOT: { mediaId: { in: gone.map((m) => m.id) } },
+        }),
         ...(category && { category }),
         ...(departmentId !== undefined && { departmentId }),
         ...(pageSection && { pageSection }),
@@ -55,17 +78,42 @@ export class DownloadsService {
       // uploads lead and older ones sink rather than the reverse.
       orderBy: [{ sortOrder: 'asc' }, { publishedAt: 'desc' }, { id: 'desc' }],
     });
+
+    // Documents behind the protected viewer are listed only on their own page,
+    // and never with a link to the file. This list is public and unauthenticated,
+    // so a fileUrl here was a download button for exactly the PDFs the viewer
+    // exists to withhold. Filtered here rather than in the query: a NOT over a
+    // nullable column also drops every row whose pageSection is NULL.
+    return rows
+      .filter(
+        (row) =>
+          !isProtectedSection(row.pageSection) ||
+          row.pageSection === pageSection,
+      )
+      .map((row) =>
+        isProtectedSection(row.pageSection)
+          ? { ...row, fileUrl: '', mediaId: null }
+          : row,
+      );
   }
 
   // includeDeleted surfaces soft-deleted rows too (deletedAt set) so the
   // admin UI can offer a restore action - excluded by default since most
   // callers want the live working set only.
-  async findAllAdmin(includeDeleted = false, departmentId?: number, mediaId?: number) {
+  async findAllAdmin(
+    includeDeleted = false,
+    departmentId?: number,
+    mediaId?: number,
+    admin?: RequestAdmin,
+  ) {
     return this.prisma.download.findMany({
       where: {
         ...(!includeDeleted && { deletedAt: null }),
         ...(departmentId !== undefined && { departmentId }),
         ...(mediaId !== undefined && { mediaId }),
+        // Derived from the caller, not the query string: a scoped admin sees
+        // only their own rows and cannot widen it by editing the URL.
+        ...adminScopeWhere(admin, { department: true, page: true }),
       },
       orderBy: { sortOrder: 'asc' },
     });
@@ -106,16 +154,132 @@ export class DownloadsService {
     return (lowest._min.sortOrder ?? 0) - 1;
   }
 
-  async create(dto: CreateDownloadDto, admin: RequestAdmin, requestId?: string) {
+  /**
+   * Refuses a syllabus filed against a regulation or a branch that does not
+   * exist.
+   *
+   * The Syllabus screen only offers real ones, so this cannot be reached
+   * through the UI - it is here because the UI is not the only way in, and a
+   * document pointing at a regulation nobody added is a document that silently
+   * never appears on the page. That failure has no error, no log and no
+   * symptom until somebody goes looking for a syllabus that is not there.
+   *
+   * Only checks what is actually supplied. A syllabus uploaded without these
+   * fields is still allowed - that is every one of the seventy-odd already
+   * published, and they are matched by their titles instead.
+   */
+  private async assertSyllabusFiling(dto: {
+    syllabusRegulationId?: number | null;
+    syllabusBranch?: string | null;
+  }) {
+    const branch = dto.syllabusBranch?.trim();
+
+    if (branch && dto.syllabusRegulationId == null) {
+      throw new BadRequestException(
+        'A syllabus branch needs the regulation it belongs to. Upload it from Academics -> Syllabus, which asks for both.',
+      );
+    }
+    if (dto.syllabusRegulationId == null) return;
+
+    const regulation = await this.prisma.syllabusRegulation.findFirst({
+      where: { id: dto.syllabusRegulationId, deletedAt: null },
+      include: { programme: true },
+    });
+    if (!regulation) {
+      throw new BadRequestException(
+        `Regulation ${dto.syllabusRegulationId} does not exist. Add it on Academics -> Syllabus first, then upload against it.`,
+      );
+    }
+
+    const programme = regulation.programme;
+
+    // A course with no branches must not claim one, and a course with
+    // branches must name one the programme list actually has.
+    if (!programme.level) {
+      if (branch) {
+        throw new BadRequestException(
+          `"${programme.name}" has no branches, so a syllabus under ${regulation.code} cannot be filed against "${branch}".`,
+        );
+      }
+      return;
+    }
+
+    const needle = programme.nameContains?.trim().toLowerCase();
+    const available = (
+      await this.prisma.departmentProgramme.findMany({
+        where: { level: programme.level, isActive: true, deletedAt: null },
+        select: { name: true },
+      })
+    )
+      .map((p) => p.name)
+      .filter((name) => !needle || name.toLowerCase().includes(needle));
+
+    if (!branch) {
+      throw new BadRequestException(
+        `A syllabus under ${regulation.code} needs a branch. One of: ${available.join(', ') || 'none configured'}.`,
+      );
+    }
+    if (!available.includes(branch)) {
+      throw new BadRequestException(
+        `"${branch}" is not a branch of ${programme.name}. One of: ${available.join(', ') || 'none configured'}.`,
+      );
+    }
+  }
+
+  /**
+   * Refuses a second document in a one-document section.
+   *
+   * The NAAC certificate is one file the A+ badge opens, replaced in place
+   * from Page Content -> NAAC. The screen only offers "Replace", but the API is
+   * reachable on its own, and a second row would leave the badge choosing
+   * between two certificates. Deleted rows do not count; inactive ones do,
+   * since unpublishing is not removing.
+   */
+  private async assertSlotFree(
+    pageSection: string | null | undefined,
+    exceptId?: number,
+  ) {
+    if (!pageSection || !SINGLE_DOCUMENT_SECTIONS.has(pageSection)) return;
+    const taken = await this.prisma.download.findFirst({
+      where: {
+        pageSection,
+        deletedAt: null,
+        ...(exceptId !== undefined && { NOT: { id: exceptId } }),
+      },
+      select: { id: true },
+    });
+    if (taken) {
+      throw new ConflictException(
+        'This section holds one document. Replace the existing one instead of adding another.',
+      );
+    }
+  }
+
+  async create(
+    dto: CreateDownloadDto,
+    admin: RequestAdmin,
+    requestId?: string,
+  ) {
+    await this.assertSyllabusFiling(dto);
+    await this.assertSlotFree(dto.pageSection);
+
     const sortOrder = dto.sortOrder ?? (await this.sortOrderForNewest());
 
-    const resolvedUrl = await this.mediaLink.prepareLink(dto.mediaId, 'DOCUMENT');
+    const resolvedUrl = await this.mediaLink.prepareLink(
+      dto.mediaId,
+      'DOCUMENT',
+    );
 
     const created = await this.prisma.download.create({
       data: { ...dto, fileUrl: resolvedUrl ?? dto.fileUrl, sortOrder },
     });
 
-    await this.mediaLink.syncUsage(MEDIA_MODULE, created.id, MEDIA_FIELD, dto.mediaId);
+    await this.mediaLink.syncUsage(
+      MEDIA_MODULE,
+      created.id,
+      MEDIA_FIELD,
+      dto.mediaId,
+    );
 
     await this.auditLog.log({
       adminId: admin.id,
@@ -127,6 +291,9 @@ export class DownloadsService {
       details: { after: created },
       requestId,
     });
+
+    // So the first reader of an NBA document does not wait for it to render.
+    this.protectedDocs.prewarm(created.id);
 
     return created;
   }
@@ -145,8 +312,21 @@ export class DownloadsService {
    * publish must be as reviewable afterwards as forty single ones would have
    * been.
    */
-  async bulkCreate(dto: BulkCreateDownloadsDto, admin: RequestAdmin, requestId?: string) {
+  async bulkCreate(
+    dto: BulkCreateDownloadsDto,
+    admin: RequestAdmin,
+    requestId?: string,
+  ) {
     const { items, ...shared } = dto;
+
+    if (shared.pageSection && SINGLE_DOCUMENT_SECTIONS.has(shared.pageSection)) {
+      if (items.length > 1) {
+        throw new ConflictException(
+          'This section holds one document. Upload a single file.',
+        );
+      }
+      await this.assertSlotFree(shared.pageSection);
+    }
 
     // One starting point for the whole batch so the files keep the order they
     // were listed in, rather than each re-deriving one and colliding. The batch
@@ -154,10 +334,14 @@ export class DownloadsService {
     // first file listed stays first within the batch.
     let sortOrder = (await this.sortOrderForNewest()) - items.length + 1;
 
-    const created: Awaited<ReturnType<typeof this.prisma.download.create>>[] = [];
+    const created: Awaited<ReturnType<typeof this.prisma.download.create>>[] =
+      [];
 
     for (const item of items) {
-      const resolvedUrl = await this.mediaLink.prepareLink(item.mediaId, 'DOCUMENT');
+      const resolvedUrl = await this.mediaLink.prepareLink(
+        item.mediaId,
+        'DOCUMENT',
+      );
       const fileUrl = resolvedUrl ?? item.fileUrl;
       if (!fileUrl) {
         throw new BadRequestException(
@@ -175,7 +359,12 @@ export class DownloadsService {
         },
       });
 
-      await this.mediaLink.syncUsage(MEDIA_MODULE, row.id, MEDIA_FIELD, item.mediaId);
+      await this.mediaLink.syncUsage(
+        MEDIA_MODULE,
+        row.id,
+        MEDIA_FIELD,
+        item.mediaId,
+      );
 
       await this.auditLog.log({
         adminId: admin.id,
@@ -191,15 +380,45 @@ export class DownloadsService {
       created.push(row);
     }
 
+    for (const row of created) this.protectedDocs.prewarm(row.id);
+
     return created;
   }
 
-  async update(id: number, dto: UpdateDownloadDto, admin: RequestAdmin, requestId?: string) {
+  async update(
+    id: number,
+    dto: UpdateDownloadDto,
+    admin: RequestAdmin,
+    requestId?: string,
+  ) {
     const existing = await this.findActiveOrThrow(id);
     const { version, ...rest } = dto;
     assertVersionMatch(existing, version, `Download ${id}`);
 
-    const resolvedUrl = await this.mediaLink.prepareLink(rest.mediaId, 'DOCUMENT');
+    // Against the values the row will actually end up with, not just the ones
+    // in this request: changing only the branch still has to be checked
+    // against the regulation already on the document.
+    await this.assertSyllabusFiling({
+      syllabusRegulationId:
+        rest.syllabusRegulationId !== undefined
+          ? rest.syllabusRegulationId
+          : existing.syllabusRegulationId,
+      syllabusBranch:
+        rest.syllabusBranch !== undefined
+          ? rest.syllabusBranch
+          : existing.syllabusBranch,
+    });
+
+    // Only a move INTO the slot is checked; replacing the file of the row
+    // already there is the whole point of the slot.
+    if (rest.pageSection !== undefined && rest.pageSection !== existing.pageSection) {
+      await this.assertSlotFree(rest.pageSection, id);
+    }
+
+    const resolvedUrl = await this.mediaLink.prepareLink(
+      rest.mediaId,
+      'DOCUMENT',
+    );
 
     const updated = await this.prisma.download.update({
       where: { id },
@@ -219,9 +438,16 @@ export class DownloadsService {
       action: 'UPDATE',
       module: 'downloads',
       targetId: id,
-      details: { before: existing, after: updated, changedFields: Object.keys(rest) },
+      details: {
+        before: existing,
+        after: updated,
+        changedFields: Object.keys(rest),
+      },
       requestId,
     });
+
+    // A replaced file renders under a new cache key; start it now.
+    this.protectedDocs.prewarm(updated.id);
 
     return updated;
   }
@@ -231,7 +457,11 @@ export class DownloadsService {
 
     const deleted = await this.prisma.download.update({
       where: { id },
-      data: { deletedAt: new Date(), deletedBy: admin.id, version: { increment: 1 } },
+      data: {
+        deletedAt: new Date(),
+        deletedBy: admin.id,
+        version: { increment: 1 },
+      },
     });
 
     await this.mediaLink.untrackAll(MEDIA_MODULE, id);
@@ -257,6 +487,7 @@ export class DownloadsService {
     if (!existing) {
       throw new NotFoundException(`Deleted download ${id} not found`);
     }
+    await this.assertSlotFree(existing.pageSection, id);
 
     const restored = await this.prisma.download.update({
       where: { id },
@@ -264,7 +495,12 @@ export class DownloadsService {
     });
 
     if (restored.mediaId) {
-      await this.mediaLink.syncUsage(MEDIA_MODULE, id, MEDIA_FIELD, restored.mediaId);
+      await this.mediaLink.syncUsage(
+        MEDIA_MODULE,
+        id,
+        MEDIA_FIELD,
+        restored.mediaId,
+      );
     }
 
     await this.auditLog.log({
@@ -281,20 +517,31 @@ export class DownloadsService {
     return restored;
   }
 
-  async reorder(dto: ReorderDownloadsDto, admin: RequestAdmin, requestId?: string) {
+  async reorder(
+    dto: ReorderDownloadsDto,
+    admin: RequestAdmin,
+    requestId?: string,
+  ) {
     const sortOrders = dto.items.map((i) => i.sortOrder);
     if (new Set(sortOrders).size !== sortOrders.length) {
-      throw new BadRequestException('Duplicate sortOrder values in reorder payload');
+      throw new BadRequestException(
+        'Duplicate sortOrder values in reorder payload',
+      );
     }
 
     const ids = dto.items.map((i) => i.id);
     const existingRows = await this.prisma.download.findMany({
       where: { id: { in: ids }, deletedAt: null },
-      select: { id: true },
+      select: { id: true, departmentId: true, pageSection: true },
     });
     if (existingRows.length !== ids.length) {
       throw new BadRequestException('One or more downloads do not exist');
     }
+
+    // Neither ownership guard can cover this endpoint - both authorize one
+    // target per request, and this payload carries many - so the same rules
+    // are applied here over every row.
+    assertMayReorderAll(existingRows, admin);
 
     await this.prisma.$transaction(
       dto.items.map((item) =>

@@ -1,4 +1,8 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AuditLogService } from '../../audit-log/audit-log.service';
 import { assertVersionMatch } from '../optimistic-lock.util';
@@ -21,7 +25,9 @@ export interface ContentCardInput {
   isActive?: boolean;
 }
 
-export interface ContentCardUpdateInput extends Partial<Omit<ContentCardInput, 'mediaId'>> {
+export interface ContentCardUpdateInput extends Partial<
+  Omit<ContentCardInput, 'mediaId'>
+> {
   version: number;
   // Widened beyond ContentCardInput's `number | undefined` so callers can
   // send `mediaId: null` to explicitly unlink without touching imageUrl -
@@ -61,7 +67,10 @@ export class ContentCardService {
 
   async findAllAdmin(section: string | undefined, includeDeleted: boolean) {
     return this.prisma.contentCard.findMany({
-      where: { ...(section && { section }), ...(!includeDeleted && { deletedAt: null }) },
+      where: {
+        ...(section && { section }),
+        ...(!includeDeleted && { deletedAt: null }),
+      },
       orderBy: [{ section: 'asc' }, { sortOrder: 'asc' }],
     });
   }
@@ -76,6 +85,28 @@ export class ContentCardService {
     return record;
   }
 
+  /**
+   * The lowest sortOrder in this section, minus one - so a new card lands at
+   * the FRONT of the row.
+   *
+   * This used to be the row COUNT, which put every card the college added
+   * after all the ones already there: the list sorts by sortOrder ascending,
+   * so the newest admission programme appeared last and, before the row
+   * scrolled sideways, on a second line down the page. Counting also collides
+   * after a delete, since the next count repeats a number already in use.
+   *
+   * Going below the minimum rather than renumbering everything leaves any
+   * order an admin has set by dragging exactly as it is. Same helper, same
+   * reason, as in downloads.service.ts and gallery.service.ts.
+   */
+  private async sortOrderForNewest(section: string): Promise<number> {
+    const lowest = await this.prisma.contentCard.aggregate({
+      _min: { sortOrder: true },
+      where: { section, deletedAt: null },
+    });
+    return (lowest._min.sortOrder ?? 0) - 1;
+  }
+
   async create(
     dto: ContentCardInput,
     admin: RequestAdmin,
@@ -83,9 +114,7 @@ export class ContentCardService {
     entityLabel: string,
     requestId?: string,
   ) {
-    const sortOrder =
-      dto.sortOrder ??
-      ((await this.prisma.contentCard.count({ where: { section: dto.section, deletedAt: null } })) as number);
+    const sortOrder = dto.sortOrder ?? (await this.sortOrderForNewest(dto.section));
 
     const resolvedUrl = await this.mediaLink.prepareLink(dto.mediaId, 'IMAGE');
 
@@ -93,7 +122,12 @@ export class ContentCardService {
       data: { ...dto, imageUrl: resolvedUrl ?? dto.imageUrl, sortOrder },
     });
 
-    await this.mediaLink.syncUsage(auditModule, created.id, MEDIA_FIELD, dto.mediaId);
+    await this.mediaLink.syncUsage(
+      auditModule,
+      created.id,
+      MEDIA_FIELD,
+      dto.mediaId,
+    );
 
     await this.auditLog.log({
       adminId: admin.id,
@@ -141,19 +175,33 @@ export class ContentCardService {
       action: 'UPDATE',
       module: auditModule,
       targetId: id,
-      details: { before: existing, after: updated, changedFields: Object.keys(rest) },
+      details: {
+        before: existing,
+        after: updated,
+        changedFields: Object.keys(rest),
+      },
       requestId,
     });
 
     return updated;
   }
 
-  async softDelete(id: number, admin: RequestAdmin, auditModule: string, entityLabel: string, requestId?: string) {
+  async softDelete(
+    id: number,
+    admin: RequestAdmin,
+    auditModule: string,
+    entityLabel: string,
+    requestId?: string,
+  ) {
     const existing = await this.findActiveOrThrow(id, entityLabel);
 
     const deleted = await this.prisma.contentCard.update({
       where: { id },
-      data: { deletedAt: new Date(), deletedBy: admin.id, version: { increment: 1 } },
+      data: {
+        deletedAt: new Date(),
+        deletedBy: admin.id,
+        version: { increment: 1 },
+      },
     });
 
     await this.mediaLink.untrackAll(auditModule, id);
@@ -172,12 +220,20 @@ export class ContentCardService {
     return deleted;
   }
 
-  async restore(id: number, admin: RequestAdmin, auditModule: string, entityLabel: string, requestId?: string) {
+  async restore(
+    id: number,
+    admin: RequestAdmin,
+    auditModule: string,
+    entityLabel: string,
+    requestId?: string,
+  ) {
     const existing = await this.prisma.contentCard.findFirst({
       where: { id, NOT: { deletedAt: null } },
     });
     if (!existing) {
-      throw new NotFoundException(`Deleted ${entityLabel.toLowerCase()} ${id} not found`);
+      throw new NotFoundException(
+        `Deleted ${entityLabel.toLowerCase()} ${id} not found`,
+      );
     }
 
     const restored = await this.prisma.contentCard.update({
@@ -186,7 +242,12 @@ export class ContentCardService {
     });
 
     if (restored.mediaId) {
-      await this.mediaLink.syncUsage(auditModule, id, MEDIA_FIELD, restored.mediaId);
+      await this.mediaLink.syncUsage(
+        auditModule,
+        id,
+        MEDIA_FIELD,
+        restored.mediaId,
+      );
     }
 
     await this.auditLog.log({
@@ -212,7 +273,9 @@ export class ContentCardService {
   ) {
     const sortOrders = dto.items.map((i) => i.sortOrder);
     if (new Set(sortOrders).size !== sortOrders.length) {
-      throw new BadRequestException('Duplicate sortOrder values in reorder payload');
+      throw new BadRequestException(
+        'Duplicate sortOrder values in reorder payload',
+      );
     }
 
     const ids = dto.items.map((i) => i.id);

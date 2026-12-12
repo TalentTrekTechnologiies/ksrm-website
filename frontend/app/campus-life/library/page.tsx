@@ -1,8 +1,18 @@
+import type { Metadata } from "next"
+import { pageMetadata } from "@/lib/seo"
+
+export const metadata: Metadata = pageMetadata({
+  title: "Central Library",
+  description: "The Central Library at K.S.R.M. College of Engineering, Kadapa - collections, digital resources, library staff, timings and services for students.",
+  path: "/campus-life/library",
+})
+
 import PageResources from "@/components/PageResources";
 import CmsVideos from "@/components/CmsVideos";
 import LibraryStaff from "@/components/library/LibraryStaff";
 import LibraryCommittee from "@/components/library/LibraryCommittee";
 import LibrarianProfile, { LibrarianName } from "@/components/library/LibrarianProfile";
+import CmsContactLink from "@/components/CmsContactLink";
 import CmsText, { CmsTextProvider } from "@/components/CmsText";
 
 /**
@@ -660,7 +670,9 @@ export default function LibraryPage() {
         </div>
       </section>
 
-      {/* Contact */}
+      <PageResources section="library" hideVideos />
+
+      {/* Contact - always the last block on the page. */}
       <section style={{ padding: "72px 0", background: "#f4f3ef" }}>
         <div className="responsive-container">
           <div className="lib-contact-card">
@@ -672,12 +684,12 @@ export default function LibraryPage() {
             <div className="lib-contact-item">
               <div className="lib-contact-item-icon">📞</div>
               <h4>Phone</h4>
-              <p><a href="tel:+919441373732"><CmsText section="library" slot="contact.phone" /></a></p>
+              <p><CmsContactLink section="library" slot="contact.phone" kind="tel" /></p>
             </div>
             <div className="lib-contact-item">
               <div className="lib-contact-item-icon">✉️</div>
               <h4>Email</h4>
-              <p><a href="mailto:library@ksrmce.ac.in"><CmsText section="library" slot="contact.email" /></a></p>
+              <p><CmsContactLink section="library" slot="contact.email" kind="mailto" /></p>
             </div>
             <div className="lib-contact-item">
               <div className="lib-contact-item-icon">🕐</div>
@@ -687,8 +699,6 @@ export default function LibraryPage() {
           </div>
         </div>
       </section>
-
-      <PageResources section="library" hideVideos />
     </main>
     </CmsTextProvider>
   );

@@ -22,6 +22,9 @@ import { ReorderCommitteesDto } from './dto/reorder-committees.dto';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { PermissionsGuard } from '../auth/permissions.guard';
 import { RequirePermission } from '../auth/permission.decorator';
+import { DepartmentOwnershipGuard } from '../auth/department-ownership.guard';
+import { CommitteePlacementOwnershipGuard } from '../auth/committee-placement-ownership.guard';
+import { DepartmentScoped } from '../auth/department-scope.decorator';
 
 @ApiTags('committees')
 @Controller('committees')
@@ -47,13 +50,20 @@ export class CommitteesController {
   @Get('admin')
   @UseGuards(JwtAuthGuard, PermissionsGuard)
   @RequirePermission('committees.view')
-  findAllAdmin(@Query('includeDeleted') includeDeleted?: string) {
-    return this.committeesService.findAllAdmin(includeDeleted === 'true');
+  findAllAdmin(
+    @Query('includeDeleted') includeDeleted?: string,
+    @Request() req?,
+  ) {
+    return this.committeesService.findAllAdmin(
+      includeDeleted === 'true',
+      req?.user,
+    );
   }
 
   @Post()
-  @UseGuards(JwtAuthGuard, PermissionsGuard)
+  @UseGuards(JwtAuthGuard, PermissionsGuard, DepartmentOwnershipGuard, CommitteePlacementOwnershipGuard)
   @RequirePermission('committees.create')
+  @DepartmentScoped({ source: 'body' })
   create(@Body() dto: CreateCommitteeDto, @Request() req) {
     return this.committeesService.create(dto, req.user, req.requestId);
   }
@@ -68,33 +78,49 @@ export class CommitteesController {
   }
 
   @Post(':committeeId/members/reorder')
-  @UseGuards(JwtAuthGuard, PermissionsGuard)
+  // Placement-scoped as well: a page-owning admin (Library,
+  // Examination) must not edit the roster of a committee on somebody
+  // else's page. The department guard cannot do it - it waves through any
+  // admin with no departmentId, which those roles deliberately have.
+  @UseGuards(JwtAuthGuard, PermissionsGuard, CommitteePlacementOwnershipGuard)
   @RequirePermission('committees.update')
   reorderMembers(
     @Param('committeeId', ParseIntPipe) committeeId: number,
     @Body() dto: ReorderCommitteesDto,
     @Request() req,
   ) {
-    return this.committeesService.reorderMembers(committeeId, dto.ids, req.user, req.requestId);
+    return this.committeesService.reorderMembers(
+      committeeId,
+      dto.ids,
+      req.user,
+      req.requestId,
+    );
   }
 
   @Patch(':id')
-  @UseGuards(JwtAuthGuard, PermissionsGuard)
+  @UseGuards(JwtAuthGuard, PermissionsGuard, DepartmentOwnershipGuard, CommitteePlacementOwnershipGuard)
   @RequirePermission('committees.update')
-  update(@Param('id', ParseIntPipe) id: number, @Body() dto: UpdateCommitteeDto, @Request() req) {
+  @DepartmentScoped({ source: 'lookup', model: 'committee' })
+  update(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: UpdateCommitteeDto,
+    @Request() req,
+  ) {
     return this.committeesService.update(id, dto, req.user, req.requestId);
   }
 
   @Delete(':id')
-  @UseGuards(JwtAuthGuard, PermissionsGuard)
+  @UseGuards(JwtAuthGuard, PermissionsGuard, DepartmentOwnershipGuard, CommitteePlacementOwnershipGuard)
   @RequirePermission('committees.delete')
+  @DepartmentScoped({ source: 'lookup', model: 'committee' })
   softDelete(@Param('id', ParseIntPipe) id: number, @Request() req) {
     return this.committeesService.softDelete(id, req.user, req.requestId);
   }
 
   @Post(':id/restore')
-  @UseGuards(JwtAuthGuard, PermissionsGuard)
+  @UseGuards(JwtAuthGuard, PermissionsGuard, DepartmentOwnershipGuard, CommitteePlacementOwnershipGuard)
   @RequirePermission('committees.restore')
+  @DepartmentScoped({ source: 'lookup', model: 'committee' })
   restore(@Param('id', ParseIntPipe) id: number, @Request() req) {
     return this.committeesService.restore(id, req.user, req.requestId);
   }
@@ -102,36 +128,62 @@ export class CommitteesController {
   // --- Members ---
 
   @Post(':committeeId/members')
-  @UseGuards(JwtAuthGuard, PermissionsGuard)
+  // Placement-scoped as well: a page-owning admin (Library,
+  // Examination) must not edit the roster of a committee on somebody
+  // else's page. The department guard cannot do it - it waves through any
+  // admin with no departmentId, which those roles deliberately have.
+  @UseGuards(JwtAuthGuard, PermissionsGuard, CommitteePlacementOwnershipGuard)
   @RequirePermission('committees.create')
   createMember(
     @Param('committeeId', ParseIntPipe) committeeId: number,
     @Body() dto: CreateCommitteeMemberDto,
     @Request() req,
   ) {
-    return this.committeesService.createMember(committeeId, dto, req.user, req.requestId);
+    return this.committeesService.createMember(
+      committeeId,
+      dto,
+      req.user,
+      req.requestId,
+    );
   }
 
   @Patch('members/:id')
-  @UseGuards(JwtAuthGuard, PermissionsGuard)
+  // Placement-scoped as well: a page-owning admin (Library,
+  // Examination) must not edit the roster of a committee on somebody
+  // else's page. The department guard cannot do it - it waves through any
+  // admin with no departmentId, which those roles deliberately have.
+  @UseGuards(JwtAuthGuard, PermissionsGuard, CommitteePlacementOwnershipGuard)
   @RequirePermission('committees.update')
   updateMember(
     @Param('id', ParseIntPipe) id: number,
     @Body() dto: UpdateCommitteeMemberDto,
     @Request() req,
   ) {
-    return this.committeesService.updateMember(id, dto, req.user, req.requestId);
+    return this.committeesService.updateMember(
+      id,
+      dto,
+      req.user,
+      req.requestId,
+    );
   }
 
   @Delete('members/:id')
-  @UseGuards(JwtAuthGuard, PermissionsGuard)
+  // Placement-scoped as well: a page-owning admin (Library,
+  // Examination) must not edit the roster of a committee on somebody
+  // else's page. The department guard cannot do it - it waves through any
+  // admin with no departmentId, which those roles deliberately have.
+  @UseGuards(JwtAuthGuard, PermissionsGuard, CommitteePlacementOwnershipGuard)
   @RequirePermission('committees.delete')
   softDeleteMember(@Param('id', ParseIntPipe) id: number, @Request() req) {
     return this.committeesService.softDeleteMember(id, req.user, req.requestId);
   }
 
   @Post('members/:id/restore')
-  @UseGuards(JwtAuthGuard, PermissionsGuard)
+  // Placement-scoped as well: a page-owning admin (Library,
+  // Examination) must not edit the roster of a committee on somebody
+  // else's page. The department guard cannot do it - it waves through any
+  // admin with no departmentId, which those roles deliberately have.
+  @UseGuards(JwtAuthGuard, PermissionsGuard, CommitteePlacementOwnershipGuard)
   @RequirePermission('committees.restore')
   restoreMember(@Param('id', ParseIntPipe) id: number, @Request() req) {
     return this.committeesService.restoreMember(id, req.user, req.requestId);

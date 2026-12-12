@@ -1,4 +1,5 @@
 import { apiGet, apiPost, apiPatch, apiDelete } from "./api-client";
+import { sortDepartments } from "./department-order";
 
 export interface Department {
   id: number;
@@ -49,15 +50,43 @@ export interface DepartmentInput {
   mission?: string[];
   establishedYear?: number;
   isActive?: boolean;
+  /**
+   * Optional search-result overrides, edited in the department's Profile tab.
+   * The columns and the backend DTO already accepted these; the input type
+   * omitted them, so the admin form had no way to send them and they stayed
+   * permanently empty. Null clears an override and restores the page default.
+   */
+  metaTitle?: string | null;
+  metaDescription?: string | null;
+  ogImageUrl?: string | null;
 }
 
+// Both lists come back in the college's order (CE, CSE, EEE, ECE, ME, H&S,
+// CA, MS, Polytechnic), not the API's alphabetical one - see department-order.
 export function getDepartmentsPublic(): Promise<Department[]> {
-  return apiGet<Department[]>("/departments");
+  return apiGet<Department[]>("/departments").then(sortDepartments);
+}
+
+/**
+ * Department rows that are real offices rather than teaching departments, and
+ * so are left out of "pick a department" lists on the academic screens.
+ *
+ * Keyed on slug, which is stable and unique - the previous check tested for a
+ * slug of "library" (the real one is "central-library", so that half never
+ * matched anything) and otherwise relied on the display name being exactly
+ * "Central Library", meaning renaming the department in the CMS would quietly
+ * put it back in the academic lists. It also missed the Examination Section
+ * entirely, which was the bug this helper existed to prevent.
+ */
+const NON_ACADEMIC_DEPARTMENT_SLUGS = new Set(["central-library", "examination-section"]);
+
+export function isAcademicDepartment(department: Department): boolean {
+  return !NON_ACADEMIC_DEPARTMENT_SLUGS.has(department.slug.trim().toLowerCase());
 }
 
 export function getDepartmentsAdmin(includeDeleted = false): Promise<Department[]> {
   const query = includeDeleted ? "?includeDeleted=true" : "";
-  return apiGet<Department[]>(`/departments/admin${query}`);
+  return apiGet<Department[]>(`/departments/admin${query}`).then(sortDepartments);
 }
 
 // Admin single-record fetch by id, regardless of isActive/deletedAt - used
