@@ -113,9 +113,9 @@ describe('results file', () => {
   });
 
   it('refuses the older template with SGPA or a date of birth, and says why', async () => {
-    for (const old of ['SGPA', 'Date of birth']) {
+    for (const [old, why] of [['SGPA', 'This is the MBA template, or an older one'], ['Date of birth', 'This is an older template']]) {
       const p = await problemsOf(STUDENTS, GOOD_MARKS, 'HALF_UP', (wb) => (wb.getWorksheet('Students')!.getCell('D1').value = old));
-      expect(p).toEqual([expect.stringContaining('This is an older template')]);
+      expect(p).toEqual([expect.stringContaining(why)]);
     }
   });
 
@@ -210,7 +210,7 @@ describe('results file', () => {
 });
 
 describe('MBA and B.Tech are kept apart', () => {
-  const MBA_STUDENTS: Row[] = [['25ZZ1E0001', 'Sample Manager', 'MBA', null]];
+  const MBA_STUDENTS: Row[] = [['25ZZ1E0001', 'Sample Manager', 'MBA', 7.3, null]];
   // Two theory subjects of 4 credits, a college-marks-only one of 2, the project work of 10.
   const MBA_MARKS: Row[] = [
     ['25ZZ1E0001', '251E00101', 'Management', 30, 54, 84, 'A', 9, 4, null],
@@ -230,17 +230,66 @@ describe('MBA and B.Tech are kept apart', () => {
     expect(p.students[0].sgpa).toBe(7.3); // (36 + 24 + 16 + 70) / 20
   });
 
+  it('the MBA sheets are the college\'s own, without the date of birth', async () => {
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load((await resultTemplate('MBA')) as unknown as ArrayBuffer, { ignoreNodes: ['dataValidations'] } as never);
+    const heads = (name: string) => (wb.getWorksheet(name)!.getRow(1).values as string[]).slice(1);
+    expect(heads('Students')).toEqual(['HT No', 'Name', 'Branch', 'SGPA', 'Withheld']);
+    expect(heads('Marks')).toEqual(['HT No', 'Subject code', 'Subject title', 'Internal', 'External', 'Total', 'Grade', 'Grade points', 'Credits', 'MOOC']);
+  });
+
+  const withSgpa = (v: Row[number], withheld: Row[number] = null): Row[] => [['25ZZ1E0001', 'Sample Manager', 'MBA', v, withheld]];
+
+  it('refuses an SGPA the marks do not give; blank and unrounded ones are taken', async () => {
+    expect(await said(MBA_MARKS, withSgpa(7.31))).toContain('SGPA of 25ZZ1E0001 is 7.31 here, but the Marks sheet gives 7.30');
+    expect(await said(MBA_MARKS, withSgpa('abc'))).toContain('SGPA must be a number from 0 to 10');
+    expect(await said(MBA_MARKS, withSgpa({ formula: '7+0.3', result: 7.3 }))).toContain('SGPA has a formula');
+    const blank = await mba(MBA_MARKS, withSgpa(null, 'Yes'));
+    expect(blank.problems).toEqual([]);
+    expect(blank.students[0]).toMatchObject({ sgpa: 7.3, withheld: true });
+    // 4x9 + 4x6 + 1x8 = 68 of 9 = 7.5555..., which Excel shows as 7.56.
+    const marks = MBA_MARKS.slice(0, 3).map((r, i) => (i === 2 ? changed([r], 0, 8, 1)[0] : r));
+    const long = await mba(marks, withSgpa(68 / 9));
+    expect(long.problems).toEqual([]);
+    expect(long.students[0].sgpa).toBe(7.56);
+    const cut = await parseResultFile(await file(withSgpa(68 / 9), marks, undefined, 'MBA'), 'TRUNCATE', 'MBA');
+    expect([cut.problems, cut.students[0].sgpa]).toEqual([[], 7.55]);
+    const none = await parseResultFile(await file(withSgpa(9), marks, undefined, 'MBA'), 'NONE', 'MBA');
+    expect([none.problems, none.students[0].sgpa]).toEqual([[], null]);
+    const awaited = MBA_MARKS.map((r, i) => (i === 1 ? ['25ZZ1E0001', '251E00102', 'Business Law', null, null, null, 'Awaited', null, 4, 'Yes'] : r)) as Row[];
+    expect(await said(awaited, withSgpa(7.3))).toContain('Leave SGPA blank');
+    expect(await said(awaited, withSgpa(null))).toBe('');
+  });
+
+  it('reads Max marks with or without its heading, the template before SGPA, and refuses a date of birth', async () => {
+    const heading = (wb: ExcelJS.Workbook) => (wb.getWorksheet('Marks')!.getCell('K1').value = 'Max marks');
+    expect(await said(MBA_MARKS, MBA_STUDENTS, 'MBA', heading)).toBe('');
+    expect(await said(MBA_MARKS.map((r) => r.slice(0, 10)))).toContain('Total 130 is more than the maximum of 100. Fill Max marks');
+    const wrong = (wb: ExcelJS.Workbook) => (wb.getWorksheet('Marks')!.getCell('K1').value = 'Remarks');
+    expect(await said(MBA_MARKS, MBA_STUDENTS, 'MBA', wrong)).toContain('Column 11 must be "Max marks"');
+    const before = await mba(MBA_MARKS, [['25ZZ1E0001', 'Sample Manager', 'MBA', 'Yes']], 'MBA', (wb) => {
+      wb.getWorksheet('Students')!.getCell('D1').value = 'Withheld';
+      wb.getWorksheet('Students')!.getCell('E1').value = null;
+    });
+    expect(before.problems).toEqual([]);
+    expect(before.students[0]).toMatchObject({ sgpa: 7.3, withheld: true });
+    const dob = (wb: ExcelJS.Workbook) => ['Date of birth', 'SGPA', 'Withheld'].forEach((h, i) => (wb.getWorksheet('Students')!.getCell(1, i + 4).value = h));
+    expect(await said(MBA_MARKS, MBA_STUDENTS, 'MBA', dob)).toContain('Delete that whole column');
+  });
+
   it('refuses the B.Tech table or template for MBA, and the MBA one for B.Tech', async () => {
     expect(await said(MBA_MARKS, MBA_STUDENTS, 'B.Tech')).toContain('not an MBA grade table: it passes from 40');
     const p = await parseResultFile(await file(STUDENTS, GOOD_MARKS.slice(0, 3), undefined, 'MBA'), 'HALF_UP', 'B.Tech');
-    expect(p.problems.map((x) => x.message).join()).toContain('not a B.Tech grade table: it passes from 50');
+    expect(p.problems.map((x) => x.message).join()).toContain('This is the MBA template');
+    const table = (wb: ExcelJS.Workbook) => (wb.getWorksheet('Grades')!.getCell('D7').value = 50);
+    expect((await problemsOf(STUDENTS, GOOD_MARKS.slice(0, 3), 'HALF_UP', table)).join()).toContain('not a B.Tech grade table: it passes from 50');
     const noFrom = (wb: ExcelJS.Workbook) => (wb.getWorksheet('Grades')!.getCell('D6').value = null);
     expect(await said(MBA_MARKS, MBA_STUDENTS, 'MBA', noFrom)).toContain('every pass grade needs its From marks');
   });
 
   it('refuses hall ticket numbers of the other programme', async () => {
     const other = MBA_MARKS.map((r) => ['25ZZ1A0501', ...r.slice(1)]) as Row[];
-    expect(await said(other, [['25ZZ1A0501', 'Sample', 'CSE', null]])).toContain('25ZZ1A0501 is a B.Tech number, but the programme chosen is MBA');
+    expect(await said(other, [['25ZZ1A0501', 'Sample', 'CSE', null, null]])).toContain('25ZZ1A0501 is a B.Tech number, but the programme chosen is MBA');
     const p = await problemsOf([['25ZZ1E0001', 'Sample', 'MBA', null]], [['25ZZ1E0001', 'A1', 'One', 26, 58, 84, 'A', 9, 3, null]]);
     expect(p.join()).toContain('25ZZ1E0001 is an MBA number, but the programme chosen is B.Tech');
   });
@@ -251,7 +300,7 @@ describe('MBA and B.Tech are kept apart', () => {
     expect(await said(row(3, 90, 45, 135, 'C', 7))).toContain('External 45 is below 50, so it is not a pass in MBA');
     expect(await said(row(1, 20, 24, null, 'D', 6))).toContain('Total is needed for a pass in MBA');
     // The same marks with a fail grade are right.
-    expect(await said(row(1, 36, 20, 56, 'F', 0))).toBe('');
+    expect(await said(row(1, 36, 20, 56, 'F', 0), [['25ZZ1E0001', 'Sample Manager', 'MBA', 6.1, null]])).toBe('');
   });
 
   it('the title names its own programme and no other', () => {

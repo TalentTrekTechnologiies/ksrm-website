@@ -46,6 +46,10 @@ export const MARK_COLUMNS = [
   'MOOC',
   'Max marks',
 ];
+/** MBA: the college's own template, without its Date of birth. */
+export const MBA_STUDENT_COLUMNS = ['HT No', 'Name', 'Branch', 'SGPA', 'Withheld'];
+/** The college's MBA sheet has no Max marks. It is read when typed, for the project work out of 200. */
+const MBA_MARK_COLUMNS = MARK_COLUMNS.slice(0, -1);
 export const GRADE_COLUMNS = ['Grade', 'Grade points', 'Pass', 'From marks'];
 
 /** Typed as the grade of a MOOC whose certificate has not come yet. */
@@ -191,7 +195,15 @@ function sheetWith(
     return null;
   }
   const found = columns.map((_, i) => text(read(sheet.getRow(1), i + 1))?.toLowerCase());
-  if (found.some((f) => f === 'sgpa' || f === 'date of birth')) {
+  if (columns.includes('SGPA')) {
+    if (found.includes('date of birth')) {
+      problems.add(name, 1, 'The Date of birth column is not used. Delete that whole column and upload the file again.');
+      return null;
+    }
+  } else if (name === 'Students' && found[3] === 'sgpa') {
+    problems.add(name, 1, 'This is the MBA template, or an older one. Choose MBA as the programme, or download the template of the programme chosen and copy the rows into it.');
+    return null;
+  } else if (found.some((f) => f === 'sgpa' || f === 'date of birth')) {
     problems.add(name, 1, 'This is an older template. SGPA is now worked out here, and the Date of birth, SGPA and CGPA columns are gone. Download the new template and copy the rows into it.');
     return null;
   }
@@ -204,6 +216,28 @@ function sheetWith(
     }
   });
   return ok ? sheet : null;
+}
+
+/** MBA files made with the template before SGPA was added to it are still read. */
+function studentColumns(wb: ExcelJS.Workbook, programme: Programme): string[] {
+  if (programme !== 'MBA') return STUDENT_COLUMNS;
+  const row = wb.getWorksheet('Students')?.getRow(1);
+  const before = row && STUDENT_COLUMNS.every((want, i) => text(read(row, i + 1))?.toLowerCase() === want.toLowerCase());
+  return before ? STUDENT_COLUMNS : MBA_STUDENT_COLUMNS;
+}
+
+/**
+ * The SGPA typed in the file, as the sheet shows it: Excel may hold 8.785714 and show 8.79.
+ * Null when blank, undefined when wrong.
+ */
+function typedSgpa(c: Cell, rule: SgpaRule, fail: (m: string) => void): number | null | undefined {
+  if (c === null) return null;
+  const n = typeof c === 'number' ? c : typeof c === 'string' && /^\d+(\.\d+)?$/.test(c) ? Number(c) : NaN;
+  if (!Number.isFinite(n) || n < 0 || n > 10) {
+    fail('SGPA must be a number from 0 to 10, or blank.');
+    return undefined;
+  }
+  return (rule === 'TRUNCATE' ? Math.floor(n * 100 + 1e-6) : Math.round(n * 100 + 1e-6)) / 100;
 }
 
 export async function parseResultFile(
@@ -244,8 +278,11 @@ export async function parseResultFile(
   }
 
   const gradeSheet = sheetWith(wb, 'Grades', GRADE_COLUMNS, problems);
-  const studentSheet = sheetWith(wb, 'Students', STUDENT_COLUMNS, problems);
-  const markSheet = sheetWith(wb, 'Marks', MARK_COLUMNS, problems);
+  const studentHeads = studentColumns(wb, programme);
+  const studentSheet = sheetWith(wb, 'Students', studentHeads, problems);
+  const marksHead = wb.getWorksheet('Marks')?.getRow(1);
+  const maxMarksHead = marksHead && text(read(marksHead, MARK_COLUMNS.length));
+  const markSheet = sheetWith(wb, 'Marks', programme === 'MBA' && !maxMarksHead ? MBA_MARK_COLUMNS : MARK_COLUMNS, problems);
   if (!gradeSheet || !studentSheet || !markSheet) return done();
   if (studentSheet.rowCount > MAX_STUDENTS + 1 || markSheet.rowCount > MAX_MARKS + 1) {
     problems.add('File', 0, `At most ${MAX_STUDENTS} students and ${MAX_MARKS} marks rows in one file.`);
@@ -285,20 +322,24 @@ export async function parseResultFile(
 
   // ---- Students ----------------------------------------------------------
   const students = new Map<string, StudentResult>();
+  const typed = new Map<string, number>();
+  const sgpaAt = studentHeads.indexOf('SGPA');
+  const withheldAt = studentHeads.indexOf('Withheld');
   for (let r = 2; r <= studentSheet.rowCount; r++) {
     const row = studentSheet.getRow(r);
-    if (blankRow(row, STUDENT_COLUMNS.length)) continue;
+    if (blankRow(row, studentHeads.length)) continue;
     const fail = (m: string) => problems.add('Students', r, m);
-    const cells = STUDENT_COLUMNS.map((_, i) => read(row, i + 1));
+    const cells = studentHeads.map((_, i) => read(row, i + 1));
     cells.forEach((c, i) => {
-      if (c === FORMULA) fail(`${STUDENT_COLUMNS[i]} has a formula; paste values only.`);
+      if (c === FORMULA) fail(`${studentHeads[i]} has a formula; paste values only.`);
     });
     const htNo = (text(cells[0]) ?? '').toUpperCase();
     const name = text(cells[1]);
     if (!HT_NO.test(htNo)) fail(`"${htNo}" is not a hall ticket number.`);
     if (!name || name.length > 150) fail('Name is needed (up to 150 characters).');
-    const withheld = cells[3] === null ? false : yesNo(cells[3]);
-    if (withheld === null && cells[3] !== FORMULA) fail('Withheld must be Yes, No or blank.');
+    const withheld = cells[withheldAt] === null ? false : yesNo(cells[withheldAt]);
+    if (withheld === null && cells[withheldAt] !== FORMULA) fail('Withheld must be Yes, No or blank.');
+    const sgpa = sgpaAt < 0 || cells[sgpaAt] === FORMULA ? null : typedSgpa(cells[sgpaAt], sgpaRule, fail);
     if (students.has(htNo)) {
       fail(`${htNo} is also in row ${students.get(htNo)!.row}.`);
       continue;
@@ -306,6 +347,7 @@ export async function parseResultFile(
     if (!HT_NO.test(htNo)) continue;
     const really = programmeOf(htNo);
     if (really && really !== programme) fail(`${htNo} is ${really === 'MBA' ? 'an' : 'a'} ${really} number, but the programme chosen is ${programme}.`);
+    if (typeof sgpa === 'number') typed.set(htNo, sgpa);
     students.set(htNo, {
       row: r,
       htNo,
@@ -456,6 +498,14 @@ export async function parseResultFile(
     creditsOf.set(branch, (creditsOf.get(branch) ?? new Set()).add(credits));
     // The regulation re-issues the marks sheet when the MOOC result comes.
     s.sgpa = awaited || sgpaRule === 'NONE' ? null : computeSgpa(s.subjects, sgpaRule);
+    // What students see is always worked out here; a different SGPA in the file means one of the two is wrong.
+    const given = typed.get(s.htNo);
+    if (given === undefined || sgpaRule === 'NONE') continue;
+    if (awaited) {
+      problems.add('Students', s.row, `${s.htNo} has a MOOC result awaited, so it has no SGPA yet. Leave SGPA blank.`);
+    } else if (s.sgpa === null || !sameTwoDecimals(given, s.sgpa)) {
+      problems.add('Students', s.row, `SGPA of ${s.htNo} is ${given.toFixed(2)} here, but the Marks sheet gives ${s.sgpa === null ? 'none' : s.sgpa.toFixed(2)}. Check its marks, grade points and credits.`);
+    }
   }
 
   const warnings: string[] = [];
@@ -505,7 +555,7 @@ export async function resultTemplate(programme: Programme): Promise<Buffer> {
       c.font = bold;
       c.fill = head;
     });
-    widths.forEach((w, i) => (ws.getColumn(i + 1).width = w));
+    widths.slice(0, columns.length).forEach((w, i) => (ws.getColumn(i + 1).width = w));
     return ws;
   };
   const help = wb.addWorksheet('How to fill');
@@ -515,20 +565,22 @@ export async function resultTemplate(programme: Programme): Promise<Buffer> {
     '',
     `Fill three sheets: Students (one row per student), Marks (one row per student per subject) and Grades (the regulation's grade table; ${filled}).`,
     'Do not change row 1 of any sheet. Paste values only: cells with formulas are refused.',
-    'SGPA is not typed. It is worked out from the credits and grade points of every subject; a failed subject counts with 0 points, a subject with 0 credits does not count.',
+    mba
+      ? 'Students > SGPA: type it, or leave it blank. It is also worked out from the credits and grade points of every subject (a failed subject counts with 0 points, a subject with 0 credits does not count), and a file with a different SGPA is refused.'
+      : 'SGPA is not typed. It is worked out from the credits and grade points of every subject; a failed subject counts with 0 points, a subject with 0 credits does not count.',
     'Students > Withheld: Yes to show "withheld" instead of the marks.',
     'Marks > External: a number, AB for absent, MP for malpractice, or blank when there is no external exam.',
     'Marks > Total: must be Internal + External. Grade points must match the Grades sheet. Credits: 0 for a non-credit subject.',
     'Marks > MOOC: Yes for a SWAYAM/NPTEL subject. Leave Internal and External blank; Total is the certificate marks out of 100. Certificate not received yet: type Awaited as the grade and leave Total blank; no SGPA is shown for that student until then.',
     mba
-      ? 'Marks > Max marks: leave blank for 100. Type 200 for the project work.'
+      ? 'Every subject is out of 100. Only for the project work: type the heading Max marks in column K of the Marks sheet, and 200 in the project work rows.'
       : 'Marks > Max marks: leave blank for 100. Type 50 for a summer or industry internship, 200 for the project work.',
     'Grades > From marks: the lowest percentage for each pass grade. Each grade is checked against its marks: 45 of 50 is 90.',
     ...(mba
       ? [
           'MBA pass: at least 50 in all and at least 24 of 60 in the end exam; in the project work 100 of 200, with at least 50 of 100 in the viva. A subject below that must have a fail grade, or the file is refused.',
-          'Example, Students:  25XX1E0001 | Sample Student | MBA | No',
-          'Example, Marks:  25XX1E0001 | 251E00101 | Management and Organisational Behaviour | 30 | 54 | 84 | A | 9 | 4 | No | (blank)',
+          'Example, Students:  25XX1E0001 | Sample Student | MBA | 8.79 | No',
+          'Example, Marks:  25XX1E0001 | 251E00101 | Management and Organisational Behaviour | 30 | 54 | 84 | A | 9 | 4 | No',
         ]
       : [
           'Example, Students:  23XX1A0501 | Sample Student | CSE | No',
@@ -538,9 +590,12 @@ export async function resultTemplate(programme: Programme): Promise<Buffer> {
     const row = help.addRow([line]);
     if (i === 0) row.font = { bold: true, size: 14 };
   });
-  const students = sheet('Students', STUDENT_COLUMNS, [14, 34, 12, 11]);
+  const students = mba
+    ? sheet('Students', MBA_STUDENT_COLUMNS, [14, 34, 12, 9, 11])
+    : sheet('Students', STUDENT_COLUMNS, [14, 34, 12, 11]);
+  if (mba) students.getColumn(4).numFmt = '0.00';
   students.getColumn(1).numFmt = '@';
-  const marks = sheet('Marks', MARK_COLUMNS, [14, 15, 44, 10, 10, 10, 15, 13, 10, 9, 11]);
+  const marks = sheet('Marks', mba ? MBA_MARK_COLUMNS : MARK_COLUMNS, [14, 15, 44, 10, 10, 10, 15, 13, 10, 9, 11]);
   marks.getColumn(1).numFmt = '@';
   marks.getColumn(2).numFmt = '@';
   const grades = sheet('Grades', GRADE_COLUMNS, [16, 14, 10, 13]);
@@ -551,7 +606,7 @@ export async function resultTemplate(programme: Programme): Promise<Buffer> {
     type: 'list', allowBlank: true, formulae: ['"Yes,No"'], showErrorMessage: true,
     errorTitle: 'Yes or No', error: 'Choose Yes or No.',
   };
-  addList(students, 'D2:D10001', yesNoList);
+  addList(students, mba ? 'E2:E10001' : 'D2:D10001', yesNoList);
   addList(marks, 'J2:J150001', yesNoList);
   return Buffer.from(await wb.xlsx.writeBuffer());
 }

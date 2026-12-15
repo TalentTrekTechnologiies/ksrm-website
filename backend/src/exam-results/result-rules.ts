@@ -37,7 +37,7 @@ export interface StudentResult {
   htNo: string;
   name: string;
   branch: string | null;
-  /** Worked out here from credits and grade points; never read from the file. */
+  /** Worked out here from credits and grade points. One typed in the file is only compared with it. */
   sgpa: number | null;
   withheld: boolean;
   subjects: SubjectResult[];
