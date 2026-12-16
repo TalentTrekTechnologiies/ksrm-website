@@ -84,7 +84,8 @@ export function matchesFallback(d: Download, titlePattern?: RegExp, groupPattern
  * collapsed into one - which happens whenever an admin picks an existing item
  * from the Media Library rather than uploading a fresh copy. Same file AND
  * same title is still a genuine duplicate (the same document added twice, once
- * globally and once in a department's Documents tab).
+ * globally and once in a department's Documents tab) - unless the two sit in
+ * different folders, where an uploaded folder meant each to be.
  *
  * Admin order first, then newest. Without this the list came out in whatever
  * order the sections happened to concatenate in, so a document uploaded
@@ -103,7 +104,7 @@ export function mergeBlockDocs(
   return [...routed, ...byCategoryUnrouted, ...fallbackDocs]
     .filter((d) => {
       if (seenId.has(d.id)) return false
-      const key = `${(d.fileUrl || "").trim().toLowerCase()}::${(d.title || "").trim().toLowerCase()}`
+      const key = `${(d.fileUrl || "").trim().toLowerCase()}::${(d.title || "").trim().toLowerCase()}::${(d.folderPath || "").trim().toLowerCase()}`
       if (d.fileUrl && seenFileTitle.has(key)) return false
       seenId.add(d.id)
       if (d.fileUrl) seenFileTitle.add(key)

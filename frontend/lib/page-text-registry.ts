@@ -121,6 +121,27 @@ export const PAGE_TEXT: Record<string, PageTextPage> = {
 
   // KGCET has no generated entry - it is a new page, so its slots are all
   // hand-written here rather than spread over a generated base.
+  "iqac.nirf": {
+    label: "NIRF",
+    path: "/nirf",
+    groups: [
+      {
+        label: "Header",
+        slots: [
+          { id: "heading", label: "Page heading", kind: "line", default: "NIRF" },
+          { id: "subheading", label: "Sub-heading", kind: "line", default: "National Institutional Ranking Framework" },
+          {
+            id: "intro",
+            label: "Intro paragraph",
+            kind: "paragraph",
+            default:
+              "The National Institutional Ranking Framework (NIRF) of the Ministry of Education, Government of India, ranks higher education institutions on five parameters: teaching, learning and resources; research and professional practice; graduation outcomes; outreach and inclusivity; and perception. The data and reports submitted by K.S.R.M. College of Engineering are published here.",
+          },
+        ],
+      },
+    ],
+  },
+
   kgcet: {
     label: "KGCET",
     path: "/kgcet",

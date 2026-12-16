@@ -217,6 +217,7 @@ const navItems: NavItem[] = [
       { label: "About IQAC", href: "/iqac" },
       { label: "NAAC", href: "/naac" },
       { label: "NBA", href: "/nba" },
+      { label: "NIRF", href: "/nirf" },
     ],
   },
   // Gallery and Careers are on the row itself rather than buried in More:

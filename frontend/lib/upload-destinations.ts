@@ -55,6 +55,7 @@ const SECTION_PAGES: Record<string, string> = {
   "iqac.annualreports": "/naac",
   "iqac.aqar": "/naac",
   "iqac.minutes": "/naac",
+  "iqac.nirf": "/nirf",
   "iqac.survey": "/naac",
   kgcet: "/kgcet",
   library: "/campus-life/library",
@@ -91,6 +92,23 @@ const SECTION_PAGES: Record<string, string> = {
   syllabus: "/academics/syllabus",
   transport: "/campus-life/transport",
 }
+
+/**
+ * Pages with a list of their own design, which has no folders: a document
+ * uploaded in a folder is listed there by its title only.
+ */
+const NO_FOLDERS = new Set([
+  "about",
+  "about.ombudsman",
+  "academics.calendar",
+  "academics.regulations",
+  "nba",
+  "nba-certificates",
+  "professional-chapters",
+  "research.documents",
+  "research.policies",
+  "syllabus",
+])
 
 const SECTION_LABEL = new Map(PAGE_SECTIONS.map((s) => [s.value, s.label]))
 
@@ -159,6 +177,14 @@ export function describeDestination(draft: UploadDraft): Destination {
 
   const label = SECTION_LABEL.get(section) ?? section
   const href = SECTION_PAGES[section] ?? null
+  if (href && draft.folderPath?.trim() && NO_FOLDERS.has(section)) {
+    return {
+      where: label,
+      href,
+      heading: docHeading(probe),
+      warning: "This page does not show folders: the files are listed there by their titles, without the folder names.",
+    }
+  }
   return href
     ? { where: label, href, heading }
     : {

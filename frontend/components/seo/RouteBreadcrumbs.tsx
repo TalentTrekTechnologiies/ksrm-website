@@ -62,6 +62,7 @@ const SEGMENT_LABELS: Record<string, string> = {
   mous: "MoUs",
   naac: "NAAC",
   news: "News",
+  nirf: "NIRF",
   nss: "National Service Scheme",
   ombudsman: "Ombudsperson",
   "our-recruiters": "Our Recruiters",

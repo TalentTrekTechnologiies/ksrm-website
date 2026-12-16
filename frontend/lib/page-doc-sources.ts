@@ -1,6 +1,7 @@
 import type { Download } from "@/lib/downloads-api"
 import { EXAM_DOC_BLOCKS } from "@/lib/exam-page-blocks"
 import { NAAC_DOC_BLOCKS } from "@/lib/naac-page-blocks"
+import { NIRF_DOC_BLOCK } from "@/lib/nirf-page-block"
 import { selectBlockDocs } from "@/lib/page-doc-rules"
 
 /**
@@ -12,6 +13,7 @@ import { selectBlockDocs } from "@/lib/page-doc-rules"
  *                                   placed by folder or title
  *   Examinations calendars, time    files left in the general Examinations
  *   tables, results, syllabus       section, placed by title or category
+ *   NIRF                            also the NIRF files under Accreditation
  *   Academics -> Academic Calendar  also every Examinations calendar
  *   Academics -> Regulations        also every Syllabus-category document
  *   Syllabus                        every Syllabus-category document
@@ -36,6 +38,7 @@ function byRecord(...lists: Download[][]): Download[] {
 const blockSources = [
   ...NAAC_DOC_BLOCKS.map((block) => ({ page: "NAAC page", block })),
   ...EXAM_DOC_BLOCKS.map((block) => ({ page: "Examinations page", block })),
+  { page: "NIRF page", block: NIRF_DOC_BLOCK },
 ]
   // Only blocks that reach beyond their own section, and not the broad
   // "naac" / "examinations" sections, whose plain match is the full set.

@@ -12,6 +12,7 @@ import BulkDocumentUpload from "@/components/admin/BulkDocumentUpload"
 import UploadDestinationHint from "@/components/admin/UploadDestinationHint"
 import { describeDestination, destinationText } from "@/lib/upload-destinations"
 import { docsForSection } from "@/lib/page-doc-sources"
+import { joinFolder } from "@/lib/folder-upload"
 import { getCommitteesPublic, Committee } from "@/lib/committees-api"
 import { committeeAnchor } from "@/components/committees/NamedCommittees"
 import { useLiveData } from "@/lib/use-live-data"
@@ -132,10 +133,6 @@ function cleanTitle(name?: string | null): string {
 
 const emptyForm: FormState = { title: "", description: "", category: "OTHER", pageSection: "", groupLabel: "", folderPath: "", academicYear: "", fileUrl: "", mediaId: null, isActive: true }
 
-function isIqacSection(section: string) {
-  return section === "iqac" || section.startsWith("iqac.")
-}
-
 /**
  * @param lockedSection When set, this screen manages only the documents routed
  *   to that page section, and every upload made here is filed under it.
@@ -216,7 +213,7 @@ function DownloadsManagerInner({ lockedSection }: { lockedSection?: string }) {
     title: form.title,
     groupLabel: form.groupLabel,
     academicYear: form.academicYear,
-    folderPath: isIqacSection(form.pageSection) ? form.folderPath : null,
+    folderPath: form.folderPath,
   }
 
   async function handleSave() {
@@ -239,7 +236,7 @@ function DownloadsManagerInner({ lockedSection }: { lockedSection?: string }) {
         category: form.category,
         pageSection: form.pageSection || null,
         groupLabel: form.groupLabel || null,
-        folderPath: isIqacSection(form.pageSection) ? form.folderPath.trim() || null : null,
+        folderPath: joinFolder(form.folderPath) || null,
         ...(form.academicYear ? { academicYear: form.academicYear } : {}),
         fileUrl: form.fileUrl,
         mediaId: form.mediaId,
@@ -463,15 +460,15 @@ function DownloadsManagerInner({ lockedSection }: { lockedSection?: string }) {
             onChange={(v) => setForm({ ...form, academicYear: v })}
             options={ACADEMIC_YEAR_OPTIONS}
           />
-          {isIqacSection(form.pageSection) && (
-            <TextField
-              label="Folder path (optional)"
-              value={form.folderPath}
-              onChange={(v) => setForm({ ...form, folderPath: v })}
-              placeholder="AnnualReports/2025-26 or AQAR/2023-24/Criterion1/CSP"
-              helperText="Use / between folder names. Leave blank for the section root."
-            />
-          )}
+          {/* Every page, not only IQAC: folders can be uploaded anywhere, and
+              a document's folder was wiped when it was edited elsewhere. */}
+          <TextField
+            label="Folder (optional)"
+            value={form.folderPath}
+            onChange={(v) => setForm({ ...form, folderPath: v })}
+            placeholder="NIRF 2026 or AQAR/2023-24/Criterion1"
+            helperText="Use / between folder names. Leave blank to list the document on its own. To upload a whole folder, use Bulk / folder upload."
+          />
           {/* Free text still - a page can grow a heading without a code change -
               but the headings a page binds to a designed block are offered as
               buttons, because typing one differently drops the document into
@@ -572,7 +569,7 @@ function DownloadsManagerInner({ lockedSection }: { lockedSection?: string }) {
               }}
               className="flex items-center gap-1.5 rounded-lg border border-admin-border bg-white px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-admin-bg"
             >
-              <UploadCloud className="h-4 w-4" /> Bulk upload
+              <UploadCloud className="h-4 w-4" /> Bulk / folder upload
             </button>
             <button
               type="button"

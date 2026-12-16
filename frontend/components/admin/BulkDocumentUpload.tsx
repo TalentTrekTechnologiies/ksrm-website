@@ -3,10 +3,20 @@
 import { useRef, useState } from "react"
 import UploadDestinationHint from "@/components/admin/UploadDestinationHint"
 import { describeDestination, destinationText, type UploadDraft } from "@/lib/upload-destinations"
-import { AlertTriangle, CheckCircle2, FileText, Loader2, Trash2, UploadCloud, X } from "lucide-react"
+import { AlertTriangle, CheckCircle2, FileText, Folder, FolderUp, Loader2, Trash2, UploadCloud, X } from "lucide-react"
 import { SelectField, TextField } from "@/components/admin/cms/CmsForm"
 import { ApiError } from "@/lib/api-client"
 import { bulkUploadMedia } from "@/lib/media-api"
+import {
+  DOCUMENT_ACCEPT,
+  MAX_FOLDER_LENGTH,
+  fromDrop,
+  fromInput,
+  joinFolder,
+  sortPicked,
+  uploadBatches,
+  type PickedFile,
+} from "@/lib/folder-upload"
 import {
   bulkCreateDownloads,
   DownloadCategory,
@@ -21,6 +31,9 @@ import {
  * every one of forty PDFs. Here the shared settings are filled once, the files
  * are dropped together, and titles are derived from the filenames so the only
  * per-file work is correcting the ones that read badly.
+ *
+ * Files or a whole folder: a folder is published with its subfolders, and the
+ * public page shows it as folders that open (see lib/folder-upload).
  *
  * Two steps behind the scenes: the files go to the Media Library first (so
  * they get the same dedup, validation and Replace support as any other asset),
@@ -47,9 +60,16 @@ export function titleFromFilename(filename: string): string {
     .trim()
 }
 
-interface Row {
-  file: File
+interface Row extends PickedFile {
   title: string
+}
+
+/** The API's limit on one publish. */
+const MAX_PER_PUBLISH = 200
+
+/** "a.pdf, b.pdf and 12 more" */
+function nameList(names: string[]): string {
+  return names.length > 8 ? `${names.slice(0, 8).join(", ")} and ${names.length - 8} more` : names.join(", ")
 }
 
 export default function BulkDocumentUpload({
@@ -86,103 +106,144 @@ export default function BulkDocumentUpload({
   const [stage, setStage] = useState<"idle" | "uploading" | "publishing">("idle")
   const [error, setError] = useState<string | null>(null)
   const [dragging, setDragging] = useState(false)
+  const [notice, setNotice] = useState<string | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)
+  const folderInputRef = useRef<HTMLInputElement>(null)
 
   const sections = pageSectionOptions ?? PAGE_SECTIONS
-  const isIqac = pageSection === "iqac" || pageSection.startsWith("iqac.")
+  /** The folder a row is published in: the one typed above, then its own. */
+  const folderOf = (row: PickedFile) => joinFolder(folderPath, row.folder)
+  const folderCount = new Set(rows.map(folderOf).filter(Boolean)).size
   // One draft per file (titles can send files to different Examinations
-  // blocks); before any file is added, one blank draft so the page shows.
-  const drafts: UploadDraft[] = (rows.length ? rows.map((r) => r.title) : [""]).map((title) => ({
+  // blocks); before any file is added, one blank draft so the page shows. A
+  // folder is named by its top level, not once per subfolder.
+  const draftOf = (row: { title: string; folder: string }): UploadDraft => ({
     pageSection,
     category,
-    title,
+    title: row.title,
     groupLabel,
-    folderPath: isIqac ? folderPath : null,
-  }))
+    folderPath: joinFolder(folderPath, row.folder.split("/")[0]) || null,
+  })
+  const drafts = (rows.length ? rows : [{ title: "", folder: "" }]).map(draftOf)
 
-  function addFiles(files: FileList | File[]) {
-    const incoming = Array.from(files)
+  function addFiles(picked: PickedFile[]) {
+    const { accepted, refused } = sortPicked(picked)
     setRows((prev) => {
-      // Re-dropping the same file should not queue it twice.
-      const seen = new Set(prev.map((r) => `${r.file.name}:${r.file.size}`))
-      const fresh = incoming
-        .filter((f) => !seen.has(`${f.name}:${f.size}`))
-        .map((file) => ({ file, title: titleFromFilename(file.name) }))
+      // Re-dropping the same file should not queue it twice - but the same
+      // name in two folders is two files.
+      const keyOf = (r: PickedFile) => `${r.folder}/${r.file.name}:${r.file.size}`
+      const seen = new Set(prev.map(keyOf))
+      const fresh = accepted
+        .filter((r) => !seen.has(keyOf(r)))
+        .map((r) => ({ ...r, title: titleFromFilename(r.file.name) }))
       return [...prev, ...fresh]
     })
     setError(null)
+    setNotice(
+      refused.length > 0
+        ? `${refused.length} file${refused.length === 1 ? " was" : "s were"} left out - only PDF, Word (doc, docx), Excel (xlsx) and PowerPoint (pptx) files that are not empty can be published here: ${nameList(refused)}`
+        : null,
+    )
   }
 
   async function handlePublish() {
     if (rows.length === 0) return
+    const tooLong = rows.map(folderOf).find((f) => f.length > MAX_FOLDER_LENGTH)
+    if (tooLong) {
+      setError(`This folder path is too long (${MAX_FOLDER_LENGTH} characters at most) - shorten a folder name: ${tooLong}`)
+      return
+    }
     setBusy(true)
     setError(null)
+    setNotice(null)
+    const failed: { row: Row; reason: string }[] = []
+    const reasonOf = (err: unknown) => (err instanceof Error ? err.message : "could not be uploaded")
     try {
-      // 1. Files into the Media Library.
+      // 1. Files into the Media Library, as many requests as the server's
+      //    limit needs. Results come back in the order sent, and are matched
+      //    by place: a folder can hold "1.pdf" in every subfolder.
       setStage("uploading")
       setProgress(0)
-      const uploaded = await bulkUploadMedia(
-        rows.map((r) => r.file),
-        { category: "document" },
-        (p) => setProgress(p),
-      )
-
-      const failures = uploaded.results.filter((r) => !r.success)
-      if (failures.length === uploaded.results.length) {
-        throw new Error(failures[0]?.error ?? "Every file failed to upload.")
+      const total = rows.reduce((sum, r) => sum + r.file.size, 0)
+      const uploaded: { row: Row; mediaId: number }[] = []
+      let sent = 0
+      let stopped: string | null = null
+      for (const batch of uploadBatches(rows)) {
+        if (stopped) {
+          for (const row of batch) failed.push({ row, reason: stopped })
+          continue
+        }
+        const size = batch.reduce((sum, r) => sum + r.file.size, 0)
+        try {
+          const { results } = await bulkUploadMedia(
+            batch.map((r) => r.file),
+            { category: "document" },
+            (p) => setProgress(Math.round(((sent + (size * p) / 100) / total) * 100)),
+          )
+          batch.forEach((row, i) => {
+            const r = results[i]
+            if (r?.success && r.media) uploaded.push({ row, mediaId: r.media.id })
+            else failed.push({ row, reason: r?.error ?? "could not be uploaded" })
+          })
+        } catch (err) {
+          for (const row of batch) failed.push({ row, reason: reasonOf(err) })
+          // Signed out, not allowed, or offline: the rest would fail the same way.
+          if (err instanceof ApiError && [0, 401, 403].includes(err.statusCode)) stopped = err.message
+        }
+        sent += size
       }
 
-      // 2. One Document row per uploaded file, sharing the settings above.
-      //    Match on filename so a partially-failed upload still publishes the
-      //    files that made it, with the titles the admin actually typed.
+      // 2. One Document per file, a publish per folder. Only the media id is
+      //    sent: processing is asynchronous, so a fresh upload has no URL yet
+      //    and the server resolves the id to the canonical one. Each publish
+      //    goes above the last, so they run last-first to keep the order.
       setStage("publishing")
-      const items = uploaded.results
-        .filter((r) => r.success && r.media)
-        .map((r) => {
-          const row = rows.find((x) => x.file.name === r.originalFilename)
-          return {
-            title: row?.title?.trim() || titleFromFilename(r.originalFilename),
-            // Only the id. Media processing is asynchronous, so the freshly
-            // uploaded record still has no variants here and therefore no URL
-            // to read - the server resolves the id to the canonical file URL.
-            mediaId: r.media!.id,
-          }
-        })
+      const byFolder = new Map<string, typeof uploaded>()
+      for (const u of uploaded) byFolder.set(folderOf(u.row), [...(byFolder.get(folderOf(u.row)) ?? []), u])
+      const publishes = [...byFolder].flatMap(([folder, files]) =>
+        Array.from({ length: Math.ceil(files.length / MAX_PER_PUBLISH) }, (_, i) => ({
+          folder,
+          files: files.slice(i * MAX_PER_PUBLISH, (i + 1) * MAX_PER_PUBLISH),
+        })),
+      )
+      const published: Row[] = []
+      for (const { folder, files } of publishes.reverse()) {
+        try {
+          await bulkCreateDownloads({
+            items: files.map(({ row, mediaId }) => ({
+              title: row.title.trim() || titleFromFilename(row.file.name),
+              mediaId,
+            })),
+            category,
+            pageSection: pageSection || undefined,
+            groupLabel: groupLabel.trim() || undefined,
+            folderPath: folder || undefined,
+            departmentId,
+            isActive: true,
+          })
+          published.push(...files.map((f) => f.row))
+        } catch (err) {
+          for (const { row } of files) failed.push({ row, reason: reasonOf(err) })
+        }
+      }
 
-      await bulkCreateDownloads({
-        items,
-        category,
-        pageSection: pageSection || undefined,
-        groupLabel: groupLabel.trim() || undefined,
-        ...(pageSection === "iqac" || pageSection.startsWith("iqac.")
-          ? { folderPath: folderPath.trim() || undefined }
-          : {}),
-        departmentId,
-        isActive: true,
-      })
-
-      if (failures.length > 0) {
+      if (failed.length > 0) {
+        // What failed stays in the list, so Publish tries only those again.
+        const reasons = [...new Set(failed.map((f) => f.reason))].slice(0, 3).join(" ")
         setError(
-          `Published ${items.length}. ${failures.length} file${failures.length === 1 ? "" : "s"} could not be uploaded: ${failures
-            .map((f) => f.originalFilename)
-            .join(", ")}`,
+          `${published.length > 0 ? `Published ${published.length}. ` : ""}${failed.length} not published and still listed below: ${nameList(
+            failed.map((f) => joinFolder(f.row.folder, f.row.file.name)),
+          )}. ${reasons}`,
         )
-        setRows([])
-        setBusy(false)
-        setStage("idle")
+        setRows(failed.map((f) => f.row))
         return
       }
 
-      const where = [
-        ...new Set(
-          items.map((it) =>
-            destinationText(describeDestination({ ...drafts[0], title: it.title })),
-          ),
-        ),
-      ].join("; ")
-      onDone(items.length, where)
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : err instanceof Error ? err.message : "Bulk publish failed")
+      onDone(
+        published.length,
+        [...new Set(published.map((r) => destinationText(describeDestination(draftOf(r)))))].join("; "),
+      )
+    } finally {
       setBusy(false)
       setStage("idle")
     }
@@ -230,17 +291,15 @@ export default function BulkDocumentUpload({
           onChange={setGroupLabel}
           placeholder="AY 2025-26"
         />
-        {(pageSection === "iqac" || pageSection.startsWith("iqac.")) && (
-          <div className="sm:col-span-3">
-            <TextField
-              label="Folder path (optional)"
-              value={folderPath}
-              onChange={setFolderPath}
-              placeholder="AnnualReports/2025-26 or AQAR/2023-24/Criterion1/CSP"
-              helperText="Use / between folder names. Applies the same path to every uploaded document."
-            />
-          </div>
-        )}
+        <div className="sm:col-span-3">
+          <TextField
+            label="Put inside folder (optional)"
+            value={folderPath}
+            onChange={setFolderPath}
+            placeholder="NIRF 2026 or AQAR/2023-24/Criterion1"
+            helperText="Use / between folder names. When you choose a folder below, its own name and subfolders are kept - leave this blank unless they belong inside another folder."
+          />
+        </div>
       </div>
 
       {/* Drop zone */}
@@ -253,33 +312,77 @@ export default function BulkDocumentUpload({
         onDrop={(e) => {
           e.preventDefault()
           setDragging(false)
-          if (e.dataTransfer.files?.length) addFiles(e.dataTransfer.files)
+          if (busy) return
+          fromDrop(e.dataTransfer).then(addFiles, () =>
+            setError("That folder could not be read. Use the Choose a folder button instead."),
+          )
         }}
-        onClick={() => inputRef.current?.click()}
-        className={`flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed px-4 py-8 text-center transition ${
-          dragging ? "border-admin-primary bg-admin-primary/5" : "border-admin-border hover:border-admin-primary/50"
+        className={`flex flex-col items-center justify-center rounded-xl border-2 border-dashed px-4 py-8 text-center transition ${
+          dragging ? "border-admin-primary bg-admin-primary/5" : "border-admin-border"
         }`}
       >
         <UploadCloud className="mb-2 h-7 w-7 text-slate-400" />
-        <p className="text-sm font-medium text-slate-700">Drop files here, or click to choose</p>
-        <p className="mt-0.5 text-xs text-slate-500">PDFs, Word and Excel files. Up to 200 at a time.</p>
+        <p className="text-sm font-medium text-slate-700">Drop files or a folder here, or choose</p>
+        <div className="mt-3 flex flex-wrap justify-center gap-2">
+          <button
+            type="button"
+            onClick={() => inputRef.current?.click()}
+            disabled={busy}
+            className="flex items-center gap-1.5 rounded-lg border border-admin-border bg-white px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-admin-bg disabled:opacity-50"
+          >
+            <FileText className="h-4 w-4" /> Choose files
+          </button>
+          <button
+            type="button"
+            onClick={() => folderInputRef.current?.click()}
+            disabled={busy}
+            className="flex items-center gap-1.5 rounded-lg border border-admin-border bg-white px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-admin-bg disabled:opacity-50"
+          >
+            <FolderUp className="h-4 w-4" /> Choose a folder
+          </button>
+        </div>
+        <p className="mt-3 text-xs text-slate-500">
+          PDF, Word, Excel and PowerPoint. A folder is published with its subfolders, as folders visitors can open.
+        </p>
         <input
           ref={inputRef}
           type="file"
           multiple
+          accept={DOCUMENT_ACCEPT}
+          aria-label="Choose files"
           className="hidden"
           onChange={(e) => {
-            if (e.target.files?.length) addFiles(e.target.files)
+            if (e.target.files?.length) addFiles(fromInput(e.target.files))
+            e.target.value = ""
+          }}
+        />
+        <input
+          ref={folderInputRef}
+          type="file"
+          multiple
+          // Not in React's types; every current browser on a computer has it.
+          {...{ webkitdirectory: "" }}
+          aria-label="Choose a folder"
+          className="hidden"
+          onChange={(e) => {
+            if (e.target.files?.length) addFiles(fromInput(e.target.files))
             e.target.value = ""
           }}
         />
       </div>
+
+      {notice && (
+        <p className="flex items-start gap-2 rounded-lg bg-amber-50 px-3 py-2.5 text-sm text-amber-800">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" /> {notice}
+        </p>
+      )}
 
       {rows.length > 0 && (
         <div>
           <div className="mb-2 flex items-center justify-between">
             <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
               {rows.length} file{rows.length === 1 ? "" : "s"} ready
+              {folderCount > 0 && ` in ${folderCount} folder${folderCount === 1 ? "" : "s"}`}
             </p>
             <button
               type="button"
@@ -294,7 +397,7 @@ export default function BulkDocumentUpload({
           <div className="max-h-72 overflow-auto rounded-xl border border-admin-border">
             {rows.map((row, i) => (
               <div
-                key={`${row.file.name}:${row.file.size}`}
+                key={`${row.folder}/${row.file.name}:${row.file.size}`}
                 className={`flex items-center gap-2 px-3 py-2 ${i > 0 ? "border-t border-admin-border" : ""}`}
               >
                 <FileText className="h-4 w-4 shrink-0 text-slate-400" />
@@ -307,8 +410,12 @@ export default function BulkDocumentUpload({
                   aria-label={`Title for ${row.file.name}`}
                   className="min-w-0 flex-1 rounded-lg border border-transparent bg-transparent px-2 py-1 text-sm text-slate-800 hover:border-admin-border focus:border-admin-primary focus:outline-none disabled:opacity-60"
                 />
-                <span className="hidden shrink-0 text-[11px] text-slate-400 sm:block" title={row.file.name}>
-                  {row.file.name}
+                <span
+                  className="hidden max-w-[45%] shrink-0 items-center gap-1 text-[11px] text-slate-400 sm:flex"
+                  title={joinFolder(row.folder, row.file.name)}
+                >
+                  {row.folder && <Folder className="h-3 w-3 shrink-0 text-amber-500" />}
+                  <span className="truncate">{row.folder || row.file.name}</span>
                 </span>
                 <button
                   type="button"

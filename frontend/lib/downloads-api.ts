@@ -37,6 +37,7 @@ export const PAGE_SECTIONS: { value: string; label: string }[] = [
   { value: "iqac.aqar", label: "NAAC → AQARs" },
   { value: "iqac.survey", label: "NAAC → Student Satisfaction Survey" },
   { value: "iqac.annualreports", label: "NAAC → Annual Reports" },
+  { value: "iqac.nirf", label: "NIRF" },
   { value: "iqac", label: "IQAC → Other Documents" },
   // One per NAAC tab that had no section of its own.
   { value: "naac.dvv", label: "NAAC → DVV" },
