@@ -48,8 +48,8 @@ export const MARK_COLUMNS = [
 ];
 /** MBA: the college's own template, without its Date of birth. */
 export const MBA_STUDENT_COLUMNS = ['HT No', 'Name', 'Branch', 'SGPA', 'Withheld'];
-/** The college's MBA sheet has no Max marks. It is read when typed, for the project work out of 200. */
-const MBA_MARK_COLUMNS = MARK_COLUMNS.slice(0, -1);
+/** The college's own sheets have no Max marks. It is read when typed, for a subject that is not out of 100. */
+const COLLEGE_MARK_COLUMNS = MARK_COLUMNS.slice(0, -1);
 export const GRADE_COLUMNS = ['Grade', 'Grade points', 'Pass', 'From marks'];
 
 /** Typed as the grade of a MOOC whose certificate has not come yet. */
@@ -176,6 +176,16 @@ function num(
   return v;
 }
 
+/** The letters the college prints in a marks column; a hyphen is the same as blank. */
+const MARK_WORDS: Record<string, 'AB' | 'MP' | null> = { AB: 'AB', ABSENT: 'AB', MP: 'MP', '-': null, '\u2013': null, '\u2014': null };
+
+/** A mark: a number, AB, MP or a hyphen. Any other letters are a typing mistake and are refused. */
+function mark(c: Cell, name: string, max: number, fail: (m: string) => void): number | 'AB' | 'MP' | null | undefined {
+  const word = text(c)?.toUpperCase();
+  if (word !== undefined && Object.hasOwn(MARK_WORDS, word)) return MARK_WORDS[word];
+  return num(c, name, 0, max, (m) => fail(m.endsWith('must be a number.') ? `${m} AB (absent), MP and a hyphen (-) can also be typed.` : m));
+}
+
 function yesNo(c: Cell): boolean | null {
   const t = text(c)?.toUpperCase();
   if (t === 'YES' || t === 'Y') return true;
@@ -282,7 +292,7 @@ export async function parseResultFile(
   const studentSheet = sheetWith(wb, 'Students', studentHeads, problems);
   const marksHead = wb.getWorksheet('Marks')?.getRow(1);
   const maxMarksHead = marksHead && text(read(marksHead, MARK_COLUMNS.length));
-  const markSheet = sheetWith(wb, 'Marks', programme === 'MBA' && !maxMarksHead ? MBA_MARK_COLUMNS : MARK_COLUMNS, problems);
+  const markSheet = sheetWith(wb, 'Marks', maxMarksHead ? MARK_COLUMNS : COLLEGE_MARK_COLUMNS, problems);
   if (!gradeSheet || !studentSheet || !markSheet) return done();
   if (studentSheet.rowCount > MAX_STUDENTS + 1 || markSheet.rowCount > MAX_MARKS + 1) {
     problems.add('File', 0, `At most ${MAX_STUDENTS} students and ${MAX_MARKS} marks rows in one file.`);
@@ -394,13 +404,14 @@ export async function parseResultFile(
     if (first) fail(`${htNo} already has ${code} in row ${first}.`);
     seen.set(`${htNo}|${code}`, r);
 
-    const internal = num(cells[3], 'Internal', 0, 200, fail);
-    const special = text(cells[4])?.toUpperCase();
-    const external =
-      special === 'AB' || special === 'MP'
-        ? special
-        : num(cells[4], 'External', 0, 200, (m) => fail(`${m} Use a number, AB (absent) or MP.`));
-    const total = num(cells[5], 'Total', 0, 400, fail);
+    const internal = mark(cells[3], 'Internal', 200, fail);
+    const external = mark(cells[4], 'External', 200, fail);
+    const typedTotal = mark(cells[5], 'Total', 400, fail);
+    // AB or MP as the total only repeats the external; the sheet prints it there again.
+    if (typeof typedTotal === 'string' && external !== undefined && external !== typedTotal) {
+      fail(`Total says ${typedTotal}, but External says ${external ?? 'nothing'}.`);
+    }
+    const total = typeof typedTotal === 'string' ? null : typedTotal;
     const points = num(cells[7], 'Grade points', 0, 10, fail);
     const credits = num(cells[8], 'Credits', 0, 30, fail);
     const gradeText = text(cells[6]);
@@ -411,7 +422,7 @@ export async function parseResultFile(
     if (givenMax !== undefined && typeof total === 'number' && total > max) {
       fail(`Total ${total} is more than the maximum of ${max}.${givenMax === null ? ' Fill Max marks when the subject is not out of 100.' : ''}`);
     }
-    if (mooc && (typeof internal === 'number' || external !== null)) {
+    if (mooc && ((internal !== null && internal !== undefined) || external !== null)) {
       fail('A MOOC has no internal or external marks of the college. Leave both blank; put the certificate marks in Total.');
     }
     if (gradeText?.toUpperCase() === AWAITED) {
@@ -569,8 +580,8 @@ export async function resultTemplate(programme: Programme): Promise<Buffer> {
       ? 'Students > SGPA: type it, or leave it blank. It is also worked out from the credits and grade points of every subject (a failed subject counts with 0 points, a subject with 0 credits does not count), and a file with a different SGPA is refused.'
       : 'SGPA is not typed. It is worked out from the credits and grade points of every subject; a failed subject counts with 0 points, a subject with 0 credits does not count.',
     'Students > Withheld: Yes to show "withheld" instead of the marks.',
-    'Marks > External: a number, AB for absent, MP for malpractice, or blank when there is no external exam.',
-    'Marks > Total: must be Internal + External. Grade points must match the Grades sheet. Credits: 0 for a non-credit subject.',
+    'Marks > Internal, External and Total: a number, AB for absent, MP for malpractice, or a hyphen (-) or blank when there are no marks.',
+    'Marks > Total: must be Internal + External, or AB / MP when External says the same. Grade points must match the Grades sheet. Credits: 0 for a non-credit subject.',
     'Marks > MOOC: Yes for a SWAYAM/NPTEL subject. Leave Internal and External blank; Total is the certificate marks out of 100. Certificate not received yet: type Awaited as the grade and leave Total blank; no SGPA is shown for that student until then.',
     mba
       ? 'Every subject is out of 100. Only for the project work: type the heading Max marks in column K of the Marks sheet, and 200 in the project work rows.'
@@ -595,7 +606,7 @@ export async function resultTemplate(programme: Programme): Promise<Buffer> {
     : sheet('Students', STUDENT_COLUMNS, [14, 34, 12, 11]);
   if (mba) students.getColumn(4).numFmt = '0.00';
   students.getColumn(1).numFmt = '@';
-  const marks = sheet('Marks', mba ? MBA_MARK_COLUMNS : MARK_COLUMNS, [14, 15, 44, 10, 10, 10, 15, 13, 10, 9, 11]);
+  const marks = sheet('Marks', mba ? COLLEGE_MARK_COLUMNS : MARK_COLUMNS, [14, 15, 44, 10, 10, 10, 15, 13, 10, 9, 11]);
   marks.getColumn(1).numFmt = '@';
   marks.getColumn(2).numFmt = '@';
   const grades = sheet('Grades', GRADE_COLUMNS, [16, 14, 10, 13]);

@@ -18,8 +18,8 @@ export interface GradeRow {
 export interface SubjectResult {
   code: string;
   title: string;
-  internal: number | null;
   /** A number, or AB (absent) / MP (malpractice) as printed. */
+  internal: number | 'AB' | 'MP' | null;
   external: number | 'AB' | 'MP' | null;
   total: number | null;
   grade: string;
@@ -81,7 +81,7 @@ export function mbaPassProblem(
   max: number,
 ): string | null {
   if (s.total === null) return 'Total is needed for a pass in MBA.';
-  if (typeof s.external !== 'number' || s.internal === null) return null;
+  if (typeof s.external !== 'number' || typeof s.internal !== 'number') return null;
   const least = max === 100 ? 24 : max === 200 ? 50 : null;
   return least !== null && s.external < least
     ? `External ${s.external} is below ${least}, so it is not a pass in MBA.`
@@ -138,14 +138,14 @@ export function sameTwoDecimals(a: number, b: number): boolean {
   return cents(a) === cents(b);
 }
 
-/** internal + external = total, with an absent student's external counting 0. */
+/** internal + external = total, AB and MP counting 0. */
 export function totalProblem(
   s: Pick<SubjectResult, 'internal' | 'external' | 'total'>,
 ): string | null {
   if (s.total === null) return null;
   if (s.internal === null && s.external === null) return null;
-  const external = typeof s.external === 'number' ? s.external : 0;
-  const sum = (s.internal ?? 0) + external;
+  const count = (m: number | string | null) => (typeof m === 'number' ? m : 0);
+  const sum = count(s.internal) + count(s.external);
   return cents(sum) === cents(s.total)
     ? null
     : `Internal ${s.internal ?? '-'} + External ${s.external ?? '-'} is ${sum}, but Total says ${s.total}.`;

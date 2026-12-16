@@ -119,6 +119,26 @@ describe('results file', () => {
     }
   });
 
+  it('takes letters in the marks columns as the college prints them: AB, MP and a hyphen', async () => {
+    const row = (...marks: Row): Row => ['23ZZ1A0502', '23A05401', 'Operating Systems', ...marks, 3, null];
+    const read = async (r: Row) => {
+      const p = await parseResultFile(await file(STUDENTS, GOOD_MARKS.map((x, i) => (i === 4 ? r : x))), 'HALF_UP', 'B.Tech');
+      return p.problems.length ? p.problems.map((x) => x.message).join() : p.students[1].subjects[0];
+    };
+    expect(await read(row('-', 'AB', 'AB', 'Ab', 0))).toMatchObject({ internal: null, external: 'AB', total: null, pass: false });
+    expect(await read(row('ab', 'Absent', 0, 'F', 0))).toMatchObject({ internal: 'AB', external: 'AB', total: 0 });
+    expect(await read(row(20, 'mp', 'MP', 'F', 0))).toMatchObject({ internal: 20, external: 'MP', total: null });
+    expect(await read(row('-', '\u2013', 88, 'A', 9))).toMatchObject({ internal: null, external: null, total: 88, pass: true });
+    expect(await read(row(20, 41, 'AB', 'C', 7))).toContain('Total says AB, but External says 41');
+    expect(await read(row(20, 'AB', 'AB', 'C', 7))).toContain('External is AB, but grade C is a pass');
+    expect(await read(row('2O', 41, 61, 'C', 7))).toContain('Internal must be a number. AB (absent), MP and a hyphen');
+  });
+
+  it("reads the college's B.Tech sheet without the Max marks column", async () => {
+    const noMax = (wb: ExcelJS.Workbook) => (wb.getWorksheet('Marks')!.getCell('K1').value = null);
+    expect(await problemsOf(STUDENTS, GOOD_MARKS, 'HALF_UP', noMax)).toEqual([]);
+  });
+
   it('grades an internship out of 50 and a project out of 200 by percentage', async () => {
     const extra = (total: number, grade: string, points: number, max: number | null): Row[] => [
       ...GOOD_MARKS, ['23ZZ1A0501', '2305751', 'Industry Internship', null, total, total, grade, points, 2, null, max],
